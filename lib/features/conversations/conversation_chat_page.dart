@@ -25,6 +25,8 @@ class ConversationChatPage extends ConsumerStatefulWidget {
     this.draft,
     this.otherPartyId,
     this.otherPartyType,
+    this.embedded = false,
+    this.showHeader = true,
     super.key,
   });
 
@@ -42,6 +44,13 @@ class ConversationChatPage extends ConsumerStatefulWidget {
   /// تغيب حين تُفتح المحادثة من إشعار، فالإشعار يحمل الاسم لا المعرّف.
   final String? otherPartyId;
   final String? otherPartyType;
+
+  /// مرسومةٌ داخل لوحٍ أو تقسيم لا كشاشةٍ مدفوعة — فبلا `Scaffold`.
+  final bool embedded;
+
+  /// هل ترسم ترويستَها؟ يُطفأ حين يحملها مضيفُها (لوحٌ جانبيّ بعنوان)،
+  /// ويبقى في التقسيم حيث لا ترويسةَ غيرُها تقول مع مَن تتحدّث.
+  final bool showHeader;
 
   @override
   ConsumerState<ConversationChatPage> createState() =>
@@ -500,20 +509,32 @@ class _ConversationChatPageState extends ConsumerState<ConversationChatPage> {
         widget.otherPartyType == 'warehouse' &&
         (widget.otherPartyId?.isNotEmpty ?? false);
 
-    return Scaffold(
-      appBar: InnerTopBar(
-        title: widget.title,
-        subtitle: switch (widget.otherPartyType) {
-          'warehouse' => 'مستودع',
-          'pharmacy' => 'صيدلية',
-          _ => null,
-        },
-        onTitleTap: opensProfile
-            ? () =>
-                  context.push(TRoutes.phWarehouseProfile(widget.otherPartyId!))
-            : null,
-      ),
-      body: Column(
+    final partyKind = switch (widget.otherPartyType) {
+      'warehouse' => 'مستودع',
+      'pharmacy' => 'صيدلية',
+      _ => null,
+    };
+
+    // الترويسة: شريطُ أوامرٍ مكتبيّ بمسارٍ لا زرَّ رجوعٍ دائري. وتُغفَل
+    // حين يحملها المضيف — لوحٌ جانبيّ بعنوانه — فلا تُكرَّر ترويستان.
+    final PreferredSizeWidget? bar = !widget.showHeader
+        ? null
+        : AppCommandBar(
+            crumbs: [
+              if (!widget.embedded)
+                Crumb('المحادثات',
+                    onTap: () => Navigator.of(context).maybePop()),
+              Crumb(widget.title, onTap: opensProfile
+                  ? () => context
+                      .push(TRoutes.phWarehouseProfile(widget.otherPartyId!))
+                  : null),
+            ],
+            status: partyKind == null
+                ? null
+                : StatusBadge(label: partyKind, tone: StatusTone.neutral),
+          );
+
+    final body = Column(
         children: [
           Expanded(
             child: Stack(
@@ -610,8 +631,22 @@ class _ConversationChatPageState extends ConsumerState<ConversationChatPage> {
             ),
           ),
         ],
-      ),
-    );
+      );
+
+    if (widget.embedded) {
+      return ColoredBox(
+        color: cs.surface,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ?bar,
+            Expanded(child: body),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(appBar: bar, body: body);
   }
 
   Widget _buildMessages() {
@@ -1072,24 +1107,40 @@ class _ReadTicks extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tint = read ? color : color.withValues(alpha: 0.6);
+    // العلامةُ الواحدة بلون الوقت كاملاً لا بستّين بالمئة منه.
+    //
+    // كانت تُضرَب في ٠٫٦ وهي أصلاً على سبعين بالمئة من `onPrimary`،
+    // فتخرج بأربعين بالمئة: علامةٌ بأحدَ عشرَ بكسلاً شبهُ شفّافة على
+    // فقاعةٍ خضراء داكنة. فكان المرسِلُ لا يرى أن رسالته وصلت وهي
+    // واصلة.
+    //
+    // والمقروءةُ تُميَّز بعلامتين لا بلونٍ وحده: اللونُ وحده فرقٌ لا
+    // يُلتقَط، والعلامةُ الثانية تُرى.
+    final tint = read ? color : color.withValues(alpha: 0.85);
 
-    return SizedBox(
-      width: read ? 15 : 10,
-      height: 11,
+    final ticks = SizedBox(
+      width: read ? 17 : 11,
+      height: 12,
       child: Stack(
         children: [
           Positioned(
             right: 0,
-            child: AppIcon(AppIcons.check, size: 11, color: tint),
+            child: AppIcon(AppIcons.check, size: 12, color: tint),
           ),
           if (read)
             Positioned(
-              right: 5,
-              child: AppIcon(AppIcons.check, size: 11, color: tint),
+              right: 6,
+              child: AppIcon(AppIcons.check, size: 12, color: tint),
             ),
         ],
       ),
+    );
+
+    // وعلى سطح المكتب يُسأل بالإحامة: علامةٌ لا تُفسَّر تبقى زخرفة.
+    return Tooltip(
+      message: read ? 'قرأها الطرف الآخر' : 'وصلت إلى الخادم',
+      waitDuration: const Duration(milliseconds: 400),
+      child: ticks,
     );
   }
 }

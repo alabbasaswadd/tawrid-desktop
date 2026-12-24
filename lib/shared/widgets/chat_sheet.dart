@@ -7,6 +7,7 @@ import 'package:tawrid_app/models/sales_offer_models.dart';
 import 'package:tawrid_app/shared/ui/ui.dart';
 import 'package:tawrid_app/shared/utils/relative_time.dart';
 import 'package:tawrid_app/shared/widgets/app_states.dart';
+import 'package:tawrid_app/core/platform/platform_caps.dart';
 
 /// ورقة دردشة عامة — واجهة رسائل بفقاعات تُعاد استخدامها لأي محادثة
 /// (تعليقات على عرض، رسائل طلبية، ...).
@@ -33,13 +34,9 @@ class ChatSheet extends StatefulWidget {
     required Future<List<OfferComment>> Function() loadMessages,
     required Future<OfferComment> Function(String content) sendMessage,
   }) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+    return showAppSidePanel(
+      context,
+      width: 460,
       builder: (_) => ChatSheet(
         title: title,
         currentUserType: currentUserType,
@@ -142,7 +139,8 @@ class _ChatSheetState extends State<ChatSheet> {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return SizedBox(
-      height: screenH * 0.75 + bottomInset,
+      // اللوحُ يملأ ارتفاعَه؛ والورقة الصاعدة تأخذ ثلاثة أرباع الشاشة.
+      height: kIsDesktopPlatform ? null : screenH * 0.75 + bottomInset,
       child: Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
         child: Column(

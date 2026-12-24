@@ -471,10 +471,10 @@ class _WhImportInventoryPageState extends ConsumerState<WhImportInventoryPage> {
     final row = _rows[index];
     if (row.candidates.isEmpty) return;
 
-    final chosen = await showModalBottomSheet<ImportCandidate>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: context.colors.surface,
+    final chosen = await showAppModal<ImportCandidate>(
+      context,
+      title: 'اختيار الصنف المطابق',
+      size: AppModalSize.medium,
       builder: (_) => _CandidateSheet(row: row),
     );
     if (chosen == null || !mounted) return;
@@ -1028,32 +1028,16 @@ class _WhImportInventoryPageState extends ConsumerState<WhImportInventoryPage> {
     final job = _job;
     if (job == null) return;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: ctx.colors.surface,
-        title: Text('إلغاء الاستيراد؟', style: ctx.text.titleMedium),
-        content: Text(
-          'سيتوقّف التحليل ولن يُضاف شيء إلى مخزونك. يمكنك رفع الملف '
+    final confirmed = await AppDialog.confirm(
+      context,
+      title: 'إلغاء الاستيراد؟',
+      message: 'سيتوقّف التحليل ولن يُضاف شيء إلى مخزونك. يمكنك رفع الملف '
           'من جديد في أي وقت.',
-          style: ctx.text.bodySmall,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('متابعة التحليل'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(
-              'إلغاء الاستيراد',
-              style: TextStyle(color: ctx.tokens.danger),
-            ),
-          ),
-        ],
-      ),
+      confirmLabel: 'إلغاء الاستيراد',
+      cancelLabel: 'متابعة التحليل',
+      danger: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
 
     // الاستطلاع يتوقّف قبل النداء: استجابةٌ متأخّرة قد تُعيد الحالة
     // «جارية» بعد الإلغاء فتعود الشاشة إلى التحليل أمام المستخدم.

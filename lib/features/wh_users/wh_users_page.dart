@@ -9,6 +9,7 @@ import 'package:tawrid_app/models/enums.dart';
 import 'package:tawrid_app/repositories/warehouse_profile_repository.dart';
 import 'package:tawrid_app/models/warehouse_user_models.dart';
 import 'package:tawrid_app/repositories/warehouse_user_repository.dart';
+import 'package:tawrid_app/core/platform/platform_caps.dart';
 import 'package:tawrid_app/shared/ui/ui.dart';
 import 'package:tawrid_app/shared/widgets/app_states.dart';
 
@@ -84,25 +85,16 @@ class _WhUsersPageState extends ConsumerState<WhUsersPage> {
         AppSnackbar.error(context, blocked);
         return;
       }
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('إيقاف الموظّف'),
-          content: Text(
-              'سيفقد «${u.fullName}» الوصول فوراً، ويبقى حسابه قائماً فيمكن '
-              'إعادة تفعيله لاحقاً.'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false), child: const Text('تراجع')),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: context.colors.error),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('إيقاف'),
-            ),
-          ],
-        ),
+      final confirmed = await AppDialog.confirm(
+        context,
+        title: 'إيقاف الموظّف',
+        message: 'سيفقد «${u.fullName}» الوصول فوراً، ويبقى حسابه قائماً '
+            'فيمكن إعادة تفعيله لاحقاً.',
+        confirmLabel: 'إيقاف',
+        cancelLabel: 'تراجع',
+        danger: true,
       );
-      if (confirmed != true) return;
+      if (!confirmed) return;
     }
 
     setState(() => _busy.add(u.id));
@@ -119,22 +111,20 @@ class _WhUsersPageState extends ConsumerState<WhUsersPage> {
   }
 
   Future<void> _create() async {
-    final created = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    final created = await showAppModal<bool>(
+      context,
+      title: 'موظّف جديد',
+      size: AppModalSize.medium,
       builder: (_) => const _UserFormSheet(),
     );
     if (created == true) await _load();
   }
 
   Future<void> _edit(WarehouseUser u) async {
-    final changed = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    final changed = await showAppModal<bool>(
+      context,
+      title: 'تعديل موظّف',
+      size: AppModalSize.medium,
       builder: (_) => _UserFormSheet(
         existing: u,
         isSelf: u.id == _myId,
@@ -148,59 +138,20 @@ class _WhUsersPageState extends ConsumerState<WhUsersPage> {
   }
 
   Future<void> _resetPassword(WarehouseUser u) async {
-    final controller = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('تعيين كلمة مرور'),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('كلمة مرور جديدة لـ «${u.fullName}».',
-                  style: Theme.of(ctx).textTheme.bodyMedium),
-              const SizedBox(height: AppSpacing.md),
-              AppTextField(
-                controller: controller,
-                hint: '٦ أحرف على الأقل',
-                obscure: true,
-                autofocus: true,
-                validator: (v) => (v == null || v.length < 6)
-                    ? 'كلمة المرور يجب ألا تقل عن ٦ أحرف'
-                    : null,
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                'تنبيه: جلسة الموظّف الحالية تبقى صالحة بعد التغيير — لقطع '
-                'وصوله فوراً أوقف حسابه.',
-                style: Theme.of(ctx)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: ctx.tokens.hint),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false), child: const Text('تراجع')),
-          FilledButton(
-            onPressed: () {
-              if (formKey.currentState?.validate() ?? false) Navigator.pop(ctx, true);
-            },
-            child: const Text('تعيين'),
-          ),
-        ],
-      ),
+    final password = await AppDialog.prompt(
+      context,
+      title: 'تعيين كلمة مرور',
+      message: 'كلمة مرور جديدة لـ «${u.fullName}».',
+      hint: '٦ أحرف على الأقل',
+      obscureText: true,
+      confirmLabel: 'تعيين',
+      cancelLabel: 'تراجع',
+      note: 'تنبيه: جلسة الموظّف الحالية تبقى صالحة بعد التغيير — لقطع '
+          'وصوله فوراً أوقف حسابه.',
+      validate: (v) =>
+          v.length < 6 ? 'كلمة المرور يجب ألا تقل عن ٦ أحرف' : null,
     );
-
-    final password = controller.text;
-    controller.dispose();
-    if (confirmed != true) return;
+    if (password == null) return;
 
     setState(() => _busy.add(u.id));
     try {
@@ -230,24 +181,125 @@ class _WhUsersPageState extends ConsumerState<WhUsersPage> {
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('موظّفو المستودع'),
+      appBar: AppCommandBar(
+        // تُدفَع من «حسابي»، فلها محطّةٌ تعود إليها.
+        crumbs: [
+          Crumb('حسابي', onTap: () => Navigator.of(context).maybePop()),
+          const Crumb('موظّفو المستودع'),
+        ],
+        showRefresh: true,
+        onRefresh: _loading ? null : _load,
         actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'تحديث',
-            onPressed: _loading ? null : _load,
+          // الزرُّ الطافي صعد: كان يغطّي ذيلَ القائمة حيث تُكتب قواعدُ
+          // الخادم التي يُفترض أن يقرأها المدير قبل أن يصطدم برفض.
+          AppToolbarButton(
+            label: 'موظّف جديد',
+            icon: AppIcons.plus,
+            shortcut: 'Ctrl+N',
+            primary: true,
+            onPressed: _create,
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'wh_users_fab',
-        onPressed: _create,
-        icon: const Icon(Icons.person_add_alt),
-        label: const Text('موظّف جديد'),
+      body: AppScreenIntents(
+        onRefresh: _loading ? null : _load,
+        onNew: _create,
+        child: _buildBody(),
       ),
-      body: RefreshIndicator(onRefresh: _load, child: _buildBody()),
     );
+  }
+
+  /// أعمدةُ جدول الموظّفين.
+  List<AppTableColumn<WarehouseUser>> _tableColumns() {
+    final tk = context.tokens;
+    return [
+      AppTableColumn<WarehouseUser>(
+        header: 'الموظّف',
+        flex: 3,
+        sortBy: (u) => u.fullName,
+        cell: (ctx, u) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Flexible(
+                  child: Text(u.fullName,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                if (u.id == _myId) ...[
+                  const SizedBox(width: AppSpacing.xs),
+                  Text('(أنت)',
+                      style: ctx.text.labelSmall?.copyWith(color: tk.hint)),
+                ],
+              ],
+            ),
+            Text('@${u.userName}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: ctx.text.labelSmall?.copyWith(color: tk.hint)),
+          ],
+        ),
+      ),
+      AppTableColumn<WarehouseUser>(
+        header: 'الهاتف',
+        flex: 2,
+        sortBy: (u) => u.phone,
+        cell: (ctx, u) => Text(
+          u.phone.isEmpty ? '—' : u.phone,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: u.phone.isEmpty
+              ? ctx.text.labelSmall?.copyWith(color: tk.hint)
+              : null,
+        ),
+      ),
+      AppTableColumn<WarehouseUser>(
+        header: 'الرتبة',
+        width: 104,
+        sortBy: (u) => u.role.label,
+        cell: (_, u) => Text(u.role.label),
+      ),
+      AppTableColumn<WarehouseUser>(
+        header: 'الحالة',
+        width: 104,
+        // الفعّالون أولاً عند الفرز الصاعد — وهو الترتيب المفيد.
+        sortBy: (u) => u.isActive ? 0 : 1,
+        cell: (_, u) => StatusBadge(
+          label: u.isActive ? 'فعّال' : 'موقوف',
+          tone: u.isActive ? StatusTone.success : StatusTone.neutral,
+        ),
+      ),
+    ];
+  }
+
+  /// بنودُ قائمة الموظّف — للزرّ الأيمن.
+  List<AppMenuItem> _userMenu(WarehouseUser u) {
+    final busy = _busy.contains(u.id);
+    final isSelf = u.id == _myId;
+    return [
+      AppMenuItem(
+        label: 'تعديل البيانات',
+        icon: AppIcons.pencil,
+        onTap: busy ? null : () => _edit(u),
+        disabledReason: busy ? 'جارٍ تنفيذ إجراءٍ على هذا الحساب' : null,
+      ),
+      AppMenuItem(
+        label: 'تعيين كلمة مرور',
+        icon: AppIcons.user,
+        onTap: busy ? null : () => _resetPassword(u),
+      ),
+      const AppMenuItem.separator(),
+      AppMenuItem(
+        label: u.isActive ? 'إيقاف الحساب' : 'إعادة التفعيل',
+        icon: u.isActive ? AppIcons.x : AppIcons.check,
+        danger: u.isActive,
+        // المديرُ لا يوقف نفسه — والخادم يرفضها، فالمنعُ هنا يقول السبب
+        // قبل الرحلة.
+        onTap: (busy || isSelf) ? null : () => _toggleActive(u),
+        disabledReason: isSelf ? 'لا توقف حسابك بنفسك' : null,
+      ),
+    ];
   }
 
   Widget _buildBody() {
@@ -275,12 +327,20 @@ class _WhUsersPageState extends ConsumerState<WhUsersPage> {
 
     final tk = context.tokens;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.page, AppSpacing.md, AppSpacing.page, 88),
-      children: [
-        for (final u in sorted)
-          Padding(
+    return BoardContent(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+            context.pageGutter, AppSpacing.md, context.pageGutter, 0),
+        child: AppDataTable<WarehouseUser>(
+          rows: sorted,
+          rowId: (u) => u.id,
+          columns: _tableColumns(),
+          // خانةُ الموظّف سطران: اسمُه واسمُ دخوله.
+          rowHeight: 46,
+          minTableWidth: 620,
+          onActivate: _edit,
+          contextMenuItems: _userMenu,
+          cardBuilder: (_, u) => Padding(
             padding: const EdgeInsets.only(bottom: AppSpacing.md),
             child: _UserCard(
               user: u,
@@ -291,32 +351,39 @@ class _WhUsersPageState extends ConsumerState<WhUsersPage> {
               onResetPassword: () => _resetPassword(u),
             ),
           ),
-
-        // قواعد الخادم مكتوبة حيث تُطبَّق (Figma) — المدير يقرؤها قبل أن
-        // يصطدم برفضٍ، ويفهم لماذا لا يوجد زرّ حذف أصلاً.
-        Container(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          decoration: BoxDecoration(
-            color: tk.warningSurface,
-            borderRadius: BorderRadius.circular(AppRadius.md),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.warning_amber_rounded, size: 18, color: tk.warning),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: Text(
-                  'لا يمكنك إيقاف حسابك بنفسك، ولا ترك المستودع بلا مدير '
-                  'مفعّل واحد. والموظّف يُوقَف ولا يُحذف لأن معرّفه مرجع في '
-                  'سجلّ حالات الطلبيات. الإيقاف يقطع جلسته فوراً.',
-                  style: context.text.bodySmall?.copyWith(color: tk.warning),
-                ),
+          // قواعد الخادم مكتوبة حيث تُطبَّق (Figma) — المدير يقرؤها قبل
+          // أن يصطدم برفضٍ، ويفهم لماذا لا يوجد زرّ حذف أصلاً. وموضعُها
+          // تذييلُ الجدول لا ذيلُ قائمةٍ كان الزرُّ الطافي يغطّيه.
+          footer: Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
+            child: Container(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              decoration: BoxDecoration(
+                color: tk.warningSurface,
+                borderRadius: BorderRadius.circular(AppRadius.md),
               ),
-            ],
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.warning_amber_rounded,
+                      size: 18, color: tk.warning),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      'لا يمكنك إيقاف حسابك بنفسك، ولا ترك المستودع بلا '
+                      'مدير مفعّل واحد. والموظّف يُوقَف ولا يُحذف لأن '
+                      'معرّفه مرجع في سجلّ حالات الطلبيات. الإيقاف يقطع '
+                      'جلسته فوراً.',
+                      style:
+                          context.text.bodySmall?.copyWith(color: tk.warning),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
-      ],
+      ),
     );
   }
 }
@@ -510,13 +577,13 @@ class _UserFormSheetState extends ConsumerState<_UserFormSheet> {
   Widget build(BuildContext context) {
     final tk = context.tokens;
 
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.9,
-      maxChildSize: 0.95,
-      // SingleChildScrollView لا ListView: الأخيرة تُزيل الحقول الخارجة عن
-      // الشاشة فيتخطّاها `validate()` ويُرجع true على نموذج ناقص.
-      builder: (_, controller) => Form(
+    // جسمُ النموذج واحد، وغلافُه يتبع المنصّة: حوارٌ مؤطَّر على سطح
+    // المكتب، وورقةٌ قابلة للسحب على الهاتف. و`DraggableScrollableSheet`
+    // لا موضع لها داخل حوار — فهي أداةُ ورقةٍ صاعدة لا أداةُ نموذج.
+    //
+    // SingleChildScrollView لا ListView: الأخيرة تُزيل الحقول الخارجة عن
+    // الشاشة فيتخطّاها `validate()` ويُرجع true على نموذج ناقص.
+    Widget form(ScrollController? controller) => Form(
         key: _formKey,
         child: SingleChildScrollView(
           controller: controller,
@@ -525,6 +592,7 @@ class _UserFormSheetState extends ConsumerState<_UserFormSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+            if (!kIsDesktopPlatform) ...[
             Center(
               child: Container(
                 width: 40,
@@ -536,9 +604,11 @@ class _UserFormSheetState extends ConsumerState<_UserFormSheet> {
               ),
             ),
             const SizedBox(height: AppSpacing.md),
+            // العنوانُ على سطح المكتب يحمله إطارُ الحوار، فلا يُكرَّر.
             Text(_isEdit ? 'تعديل موظّف' : 'موظّف جديد',
                 style: context.text.titleLarge),
             const SizedBox(height: AppSpacing.xs),
+            ],
             Text(
               _isEdit
                   ? 'اسم المستخدم والبريد لا يُعدّلان بعد الإنشاء.'
@@ -674,7 +744,15 @@ class _UserFormSheetState extends ConsumerState<_UserFormSheet> {
             ],
           ),
         ),
-      ),
+      );
+
+    if (kIsDesktopPlatform) return form(null);
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.9,
+      maxChildSize: 0.95,
+      builder: (_, controller) => form(controller),
     );
   }
 }

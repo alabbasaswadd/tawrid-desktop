@@ -169,16 +169,15 @@ class _PhPriceSearchPageState extends ConsumerState<PhPriceSearchPage> {
   }
 
   Future<void> _openFilters() async {
-    final applied = await showModalBottomSheet<_AppliedPriceFilters>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+    final applied = await showAppModal<_AppliedPriceFilters>(
+      context,
       builder: (_) => _PriceFiltersSheet(
         source: _source,
         sort: _sort,
         manufacturer: _manufacturer,
         warehouseId: widget.warehouseId,
       ),
+      transparentSurface: true,
     );
     if (applied == null || !mounted) return;
     if (applied.source == _source &&
@@ -822,16 +821,10 @@ class _MedicineInfoSheet extends StatelessWidget {
   final MedicineSearchResult result;
 
   static Future<void> show(BuildContext context, MedicineSearchResult result) =>
-      showModalBottomSheet<void>(
-        context: context,
-        useSafeArea: true,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(AppRadius.lg),
-          ),
-        ),
-        builder: (_) => _MedicineInfoSheet(result: result),
-      );
+      showAppModal<void>(
+      context,
+      builder: (_) => _MedicineInfoSheet(result: result),
+    );
 
   @override
   Widget build(BuildContext context) {

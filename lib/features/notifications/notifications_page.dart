@@ -133,22 +133,44 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
       // عنوان إشعار الرسالة هو اسم المُرسِل — يصلح عنواناً لشاشة المحادثة.
       title: n.title,
     );
-    if (destination != null) context.push(destination);
+    // go لا push: الوجهةُ قد تقع داخل فرعٍ من الهيكل (طلبٌ أو عرض)،
+    // ودفعُها فوق الجذر يُخفي الشريطَ الجانبي وشريطَ الحالة.
+    if (destination != null) context.go(destination);
   }
 
   @override
   Widget build(BuildContext context) {
+    final items = _items ?? const <AppNotification>[];
+    final unread = items.where((n) => !n.isRead).length;
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('الإشعارات'),
+      appBar: AppCommandBar(
+        crumbs: [
+          // تُدفَع من جرس الرئيسية، فلها محطّةٌ تعود إليها.
+          Crumb('رجوع', onTap: () => Navigator.of(context).maybePop()),
+          const Crumb('الإشعارات'),
+        ],
+        showRefresh: true,
+        onRefresh: _loading ? null : _load,
+        status: unread == 0
+            ? null
+            : StatusBadge(
+                label: '$unread غير مقروء',
+                tone: StatusTone.brand,
+              ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.done_all),
-            tooltip: 'تعليم الكل كمقروء',
-            onPressed: _loading || _busy ? null : _markAllRead,
+          AppToolbarButton(
+            label: 'تعليم الكل كمقروء',
+            icon: AppIcons.check,
+            // ينام حين لا شيءَ يُعلَّم — ويقول تلميحُه لماذا.
+            onPressed:
+                (_loading || _busy || unread == 0) ? null : _markAllRead,
+            tooltip: unread == 0 ? 'لا إشعاراتٍ غير مقروءة' : null,
           ),
-          IconButton(
-            icon: const Icon(Icons.tune),
+          AppToolbarButton(
+            label: 'الإعدادات',
+            icon: AppIcons.sliders,
+            iconOnly: true,
             tooltip: 'إعدادات الإشعارات',
             onPressed: () => context.push(
               widget.isWarehouse
@@ -158,7 +180,11 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
           ),
         ],
       ),
-      body: RefreshIndicator(onRefresh: _load, child: _buildBody()),
+      // السحبُ للتحديث رحل: لا إبهامَ يسحب شاشةَ مكتب.
+      body: AppScreenIntents(
+        onRefresh: _loading ? null : _load,
+        child: _buildBody(),
+      ),
     );
   }
 
@@ -167,84 +193,109 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
     if (_error != null) return ErrorState.of(_error!, onRetry: _load);
 
     final items = _items ?? const <AppNotification>[];
+    final groups = _groupByThread(items);
+    final tk = context.tokens;
+    final gutter = context.pageGutter;
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            AppSpacing.sm,
-            AppSpacing.lg,
-            AppSpacing.xs,
-          ),
-          child: Row(
-            children: [
-              ChoiceChip(
-                label: const Text('الكل'),
-                selected: !_unreadOnly,
-                onSelected: (_) {
-                  if (!_unreadOnly) return;
-                  setState(() => _unreadOnly = false);
-                  _load();
-                },
-              ),
-              const SizedBox(width: AppSpacing.xs),
-              ChoiceChip(
-                label: const Text('غير المقروء'),
-                selected: _unreadOnly,
-                onSelected: (_) {
-                  if (_unreadOnly) return;
-                  setState(() => _unreadOnly = true);
-                  _load();
-                },
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: items.isEmpty
-              ? ListView(
+    return BoardContent(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+                gutter, AppSpacing.md, gutter, AppSpacing.sm),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // شرائحُ المشروع لا `ChoiceChip` من Material: الشاشةُ
+                // تُشبه أخواتها، والشريحةُ هي هي في الطلبات والعروض.
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
                   children: [
-                    const SizedBox(height: AppSpacing.x3l),
-                    EmptyState(
-                      icon: Icons.notifications_none,
-                      message: _unreadOnly
-                          ? 'لا إشعارات غير مقروءة'
-                          : 'لا إشعارات بعد — ستصلك هنا تحديثات الطلبيات '
-                                'وطلبات التسعير والعروض',
+                    AppFilterChip(
+                      label: 'الكل',
+                      selected: !_unreadOnly,
+                      onTap: () {
+                        if (!_unreadOnly) return;
+                        setState(() => _unreadOnly = false);
+                        _load();
+                      },
+                    ),
+                    AppFilterChip(
+                      label: 'غير المقروء',
+                      selected: _unreadOnly,
+                      onTap: () {
+                        if (_unreadOnly) return;
+                        setState(() => _unreadOnly = true);
+                        _load();
+                      },
                     ),
                   ],
-                )
-              : Builder(
-                  builder: (_) {
-                    final groups = _groupByThread(items);
-                    return ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(
-                        AppSpacing.lg,
-                        AppSpacing.xs,
-                        AppSpacing.lg,
-                        AppSpacing.x3l,
-                      ),
-                      itemCount: groups.length,
-                      separatorBuilder: (_, _) =>
-                          const SizedBox(height: AppSpacing.sm),
-                      itemBuilder: (_, i) {
-                        final g = groups[i];
-                        return _NotificationTile(
-                          notification: g.latest,
-                          count: g.items.length,
-                          groupUnread: g.hasUnread,
-                          onTap: () async {
-                            await _markRead(g.items);
-                            if (mounted) _openTarget(g.latest);
-                          },
-                        );
-                      },
-                    );
-                  },
                 ),
-        ),
-      ],
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  groups.isEmpty
+                      ? 'لا شيء هنا'
+                      : '${groups.length} '
+                          '${groups.length == 1 ? 'إشعار' : 'إشعاراً'}',
+                  style: context.text.bodySmall?.copyWith(color: tk.hint),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: groups.isEmpty
+                ? ListView(
+                    children: [
+                      const SizedBox(height: AppSpacing.x3l),
+                      EmptyState(
+                        icon: Icons.notifications_none,
+                        message: _unreadOnly
+                            ? 'لا إشعارات غير مقروءة'
+                            : 'لا إشعارات بعد — ستصلك هنا تحديثات الطلبيات '
+                                'وطلبات التسعير والعروض',
+                      ),
+                    ],
+                  )
+                : LayoutBuilder(
+                    builder: (context, box) {
+                      // عمودان متى اتّسع: البطاقةُ سطران، وعمودٌ واحدٌ
+                      // منها على شاشةٍ عريضة خيطٌ وسط فراغ — وهو شكلُ
+                      // صندوقِ هاتف.
+                      final cols = box.maxWidth >= 1040 ? 2 : 1;
+                      final width = cols == 1
+                          ? box.maxWidth - gutter * 2
+                          : (box.maxWidth - gutter * 2 - AppSpacing.md) / 2;
+
+                      return SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(
+                            gutter, AppSpacing.xs, gutter, AppSpacing.x3l),
+                        child: Wrap(
+                          spacing: AppSpacing.md,
+                          runSpacing: AppSpacing.md,
+                          children: [
+                            for (final g in groups)
+                              SizedBox(
+                                width: width,
+                                child: _NotificationTile(
+                                  notification: g.latest,
+                                  count: g.items.length,
+                                  groupUnread: g.hasUnread,
+                                  onTap: () async {
+                                    await _markRead(g.items);
+                                    if (mounted) _openTarget(g.latest);
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }

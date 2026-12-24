@@ -177,16 +177,15 @@ class _PhWarehouseCatalogPageState
   }
 
   Future<void> _openFilters() async {
-    final result = await showModalBottomSheet<_WhFilters>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+    final result = await showAppModal<_WhFilters>(
+      context,
       builder: (_) => _WhFilterSheet(
         source: _source,
         sort: _sort,
         manufacturer: _manufacturer,
         warehouseId: _warehouseId,
       ),
+      transparentSurface: true,
     );
     if (result == null || !mounted) return;
     if (result.source == _source &&
@@ -1064,11 +1063,9 @@ Future<PickerResult?> showOptionPickerSheet(
   required bool loading,
   required List<PickerOption> options,
 }) {
-  return showModalBottomSheet<PickerResult>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (_) => _OptionPickerSheet(
+  return showAppModal<PickerResult>(
+      context,
+      builder: (_) => _OptionPickerSheet(
       title: title,
       searchHint: searchHint,
       allLabel: allLabel,
@@ -1076,7 +1073,8 @@ Future<PickerResult?> showOptionPickerSheet(
       loading: loading,
       options: options,
     ),
-  );
+      transparentSurface: true,
+    );
 }
 
 class _OptionPickerSheet extends StatefulWidget {

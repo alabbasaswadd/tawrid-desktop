@@ -195,11 +195,8 @@ class _PhOffersPageState extends ConsumerState<PhOffersPage> {
   }
 
   Future<void> _openSortSheet() async {
-    final picked = await showModalBottomSheet<OfferSort>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+    final picked = await showAppModal<OfferSort>(
+      context,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -226,12 +223,8 @@ class _PhOffersPageState extends ConsumerState<PhOffersPage> {
   }
 
   Future<void> _openFilterSheet() async {
-    final result = await showModalBottomSheet<_OfferFilters>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+    final result = await showAppModal<_OfferFilters>(
+      context,
       builder: (_) => _FilterSheet(initial: _filters),
     );
     if (result == null) return;

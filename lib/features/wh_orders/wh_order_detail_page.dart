@@ -7,8 +7,6 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:tawrid_app/app/theme/app_spacing.dart';
 import 'package:tawrid_app/app/theme/app_tokens_ext.dart';
-import 'package:go_router/go_router.dart';
-import 'package:tawrid_app/app/router/routes.dart';
 import 'package:tawrid_app/core/network/api_exception.dart';
 import 'package:tawrid_app/models/enums.dart';
 import 'package:tawrid_app/models/supply_order_models.dart';
@@ -20,15 +18,30 @@ import 'package:tawrid_app/shared/utils/money.dart';
 import 'package:tawrid_app/shared/utils/relative_time.dart';
 import 'package:tawrid_app/shared/widgets/app_states.dart';
 import 'wh_orders_page.dart' show whOrderTone;
+import 'package:tawrid_app/features/conversations/conversation_chat_page.dart';
 
 // تفاصيل الطلب الوارد عند المستودع (Figma: المستودع / تفاصيل الطلب).
 //
 // شاشة قرار: من طلب، وماذا طلب بالضبط، وكم قيمته — ثم قبول أو رفض.
 // الإجراءات تتبع ما يسمح به الخادم من انتقالات الحالة، لا أكثر.
 class WhOrderDetailPage extends ConsumerStatefulWidget {
-  const WhOrderDetailPage({required this.orderId, super.key});
+  const WhOrderDetailPage({
+    required this.orderId,
+    this.embedded = false,
+    this.onChanged,
+    super.key,
+  });
 
   final String orderId;
+
+  /// مرسومةٌ داخل لوح التفاصيل لا كشاشةٍ مدفوعة.
+  ///
+  /// الفرقُ في الهيكل لا في المحتوى: المُضمَّنة بلا `Scaffold` ولا
+  /// مسارِ تنقّلٍ يعود — القائمةُ بجانبها هي «أين أنت».
+  final bool embedded;
+
+  /// تُنادى بعد كل تغييرٍ يمسّ القائمة — فتُحدّث نفسها بلا رجوع.
+  final VoidCallback? onChanged;
 
   @override
   ConsumerState<WhOrderDetailPage> createState() => _WhOrderDetailPageState();
@@ -91,36 +104,29 @@ class _WhOrderDetailPageState extends ConsumerState<WhOrderDetailPage> {
   /// هذا ما يُحضِّره المستودع فعلاً مع الطلبية.
   double get _freeUnits {
     final items = _order?.items ?? const <SupplyOrderItem>[];
-    return items.fold<double>(
-        0,
-        (sum, i) => sum +
-            (i.freeQuantity > 0
-                ? i.freeQuantity
-                : i.quantity * ((i.bonusPercentage ?? 0) / 100)));
+    return items.fold<double>(0, (sum, i) => sum + _freeOf(i));
   }
+
+  /// بونصُ صنفٍ واحد — بالقاعدة نفسها التي يجمع بها [_freeUnits].
+  ///
+  /// كان المجموعُ يحسبها والصفُّ يحسبها بطريقةٍ أخرى (النسبةَ وحدها)،
+  /// فيختلف ما في السطر عمّا في الإجمالي لطلبيةٍ جُمّد بونصُها.
+  static double _freeOf(SupplyOrderItem i) => i.freeQuantity > 0
+      ? i.freeQuantity
+      : i.quantity * ((i.bonusPercentage ?? 0) / 100);
 
   Future<void> _move(SupplyOrderStatus next, {String? confirmText}) async {
     if (confirmText != null) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(next.label),
-          content: Text(confirmText),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('تراجع')),
-            FilledButton(
-              style: next == SupplyOrderStatus.cancelled
-                  ? FilledButton.styleFrom(backgroundColor: context.colors.error)
-                  : null,
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(next == SupplyOrderStatus.cancelled ? 'رفض' : 'تأكيد'),
-            ),
-          ],
-        ),
+      final isReject = next == SupplyOrderStatus.cancelled;
+      final ok = await AppDialog.confirm(
+        context,
+        title: next.label,
+        message: confirmText,
+        confirmLabel: isReject ? 'رفض' : 'تأكيد',
+        cancelLabel: 'تراجع',
+        danger: isReject,
       );
-      if (ok != true) return;
+      if (!ok) return;
     }
 
     setState(() => _busy = true);
@@ -129,7 +135,8 @@ class _WhOrderDetailPageState extends ConsumerState<WhOrderDetailPage> {
           .read(supplyOrderRepositoryProvider)
           .updateOrderStatus(widget.orderId, next);
       if (!mounted) return;
-      AppSnackbar.success(context, 'حُدّثت حالة الطلب إلى «${next.label}»');
+      AppToast.success(context, 'حُدّثت حالة الطلب إلى «${next.label}»');
+      widget.onChanged?.call();
       await _load();
     } catch (e) {
       if (mounted) AppSnackbar.error(context, ApiException.from(e).message);
@@ -138,42 +145,27 @@ class _WhOrderDetailPageState extends ConsumerState<WhOrderDetailPage> {
     }
   }
 
-  void _showExportSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg))),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-              AppSpacing.page, AppSpacing.lg, AppSpacing.page, AppSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('تصدير الطلب', style: context.text.titleMedium),
-              const SizedBox(height: AppSpacing.lg),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text('تصدير إلى PDF', style: context.text.bodyMedium),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _exportPdf();
-                },
-              ),
-              const Divider(height: 1),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text('تصدير إلى Excel', style: context.text.bodyMedium),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  AppSnackbar.show(context, 'جاري تطوير تصدير Excel');
-                },
-              ),
-            ],
-          ),
+  void _showExportSheet({BuildContext? anchor}) {
+    showAppMenu(
+      context,
+      title: 'تصدير الطلب',
+      anchorContext: anchor,
+      items: [
+        AppMenuItem(
+          label: 'تصدير إلى PDF',
+          icon: AppIcons.fileText,
+          shortcut: 'Ctrl+P',
+          onTap: _exportPdf,
         ),
-      ),
+        // Excel لم يُنفَّذ بعد: البند معطَّلٌ يقول سببَه بدل أن يُفتح
+        // ثم يعتذر برسالة.
+        const AppMenuItem(
+          label: 'تصدير إلى Excel',
+          icon: AppIcons.fileImport,
+          onTap: null,
+          disabledReason: 'تصدير Excel قيد التطوير',
+        ),
+      ],
     );
   }
 
@@ -200,21 +192,114 @@ class _WhOrderDetailPageState extends ConsumerState<WhOrderDetailPage> {
     }
   }
 
+  /// الإجراءُ الأبرز: المحطّةُ التالية في مسار الطلب.
+  ///
+  /// يصعد إلى شريط الأوامر زرّاً أساسياً بدل أن يُدفَن في ورقةٍ صاعدة:
+  /// «قبول الطلب» هو ما جاء المستخدم من أجله، ولا يصحّ أن يكون نقرتين.
+  SupplyOrderStatus? get _primaryNext {
+    final o = _order;
+    if (o == null) return null;
+    final forward = o.status.nextAllowed
+        .where((s) => s != SupplyOrderStatus.cancelled)
+        .toList();
+    return forward.isEmpty ? null : forward.first;
+  }
+
+  String _primaryLabel(SupplyOrderStatus s) => switch (s) {
+        SupplyOrderStatus.confirmed => 'قبول الطلب',
+        SupplyOrderStatus.processing => 'بدء التجهيز',
+        SupplyOrderStatus.shipped => 'تأكيد الشحن',
+        SupplyOrderStatus.delivered => 'تأكيد التسليم',
+        SupplyOrderStatus.completed => 'إغلاق الطلب',
+        _ => s.label,
+      };
+
+  String _primaryConfirm(SupplyOrderStatus s) => switch (s) {
+        SupplyOrderStatus.confirmed =>
+          'هل تريد قبول هذا الطلب والالتزام بتجهيزه؟',
+        SupplyOrderStatus.processing => 'هل تريد بدء تجهيز هذا الطلب؟',
+        SupplyOrderStatus.shipped => 'هل تريد تأكيد شحن هذا الطلب؟',
+        SupplyOrderStatus.delivered => 'هل تريد تأكيد تسليم الطلب للصيدلية؟',
+        SupplyOrderStatus.completed => 'هل تريد إغلاق هذا الطلب نهائياً؟',
+        _ => 'هل تريد تغيير حالة الطلب إلى «${s.label}»؟',
+      };
+
+  PreferredSizeWidget _commandBar() {
+    final o = _order;
+    final next = _primaryNext;
+
+    return AppCommandBar(
+      crumbs: [
+        if (!widget.embedded)
+          Crumb('الطلبات', onTap: () => Navigator.of(context).maybePop()),
+        Crumb(o == null ? 'تفاصيل الطلب' : 'طلب رقم ${o.orderNumber}'),
+      ],
+      status: o == null
+          ? null
+          : StatusBadge(label: o.status.label, tone: whOrderTone(o.status)),
+      showRefresh: true,
+      onRefresh: _loading ? null : _load,
+      actions: [
+        AppToolbarButton(
+          label: 'تصدير',
+          icon: AppIcons.fileText,
+          shortcut: 'Ctrl+P',
+          onPressed: o == null ? null : _showExportSheet,
+        ),
+        // فقّاعةُ المحادثة — كأيقونة ماسنجر: تفتح صندوقاً عائماً
+        // يُنقَل ويُغلق، والطلبيةُ تحته مقروءة.
+        AppChatBubbleButton(
+          tooltip: o?.pharmacyTenantId == null
+              ? 'لا حساب صيدليةٍ مرتبطٌ بهذا الطلب'
+              : 'مراسلة ${o?.pharmacyName ?? 'الصيدلية'}',
+          enabled: o?.pharmacyTenantId != null && !_busy,
+          onPressed: _contactPharmacy,
+        ),
+        Builder(
+          builder: (btnContext) => AppToolbarButton(
+            label: 'خيارات',
+            icon: AppIcons.sliders,
+            iconOnly: true,
+            tooltip: 'خيارات الطلب',
+            onPressed: (o == null || _busy)
+                ? null
+                : () => _showActionsSheet(anchor: btnContext),
+          ),
+        ),
+        if (next != null)
+          AppToolbarButton(
+            label: _primaryLabel(next),
+            icon: AppIcons.check,
+            primary: true,
+            onPressed: _busy
+                ? null
+                : () => _move(next, confirmText: _primaryConfirm(next)),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: InnerTopBar(
-        title: 'تفاصيل الطلب',
-        trailing: _order != null
-            ? TextButton(
-                onPressed: _showExportSheet,
-                child: const Text('تصدير'),
-              )
-            : null,
-      ),
-      body: _buildBody(),
-      bottomNavigationBar: _order == null ? null : _buildActions(),
+    final body = AppScreenIntents(
+      onRefresh: _loading ? null : _load,
+      onExport: _order == null ? null : _showExportSheet,
+      child: _buildBody(),
     );
+
+    // مُضمَّنةً: عمودٌ بلا `Scaffold` — الهيكلُ من حولها قائمٌ أصلاً،
+    // و`Scaffold` داخل `Scaffold` يضاعف الأسطح والحشوات.
+    if (widget.embedded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _commandBar(),
+          Expanded(child: body),
+        ],
+      );
+    }
+
+    return Scaffold(appBar: _commandBar(), body: body);
   }
 
   Widget _buildBody() {
@@ -225,166 +310,113 @@ class _WhOrderDetailPageState extends ConsumerState<WhOrderDetailPage> {
     final cs = context.colors;
     final tk = context.tokens;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.page, AppSpacing.sm, AppSpacing.page, AppSpacing.x3l),
-      children: [
-        // بطاقة الرأس: من طلب وأين يُسلَّم ومتى وصل.
-        AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('طلب رقم ${o.orderNumber}',
-                        style: context.text.titleLarge),
-                  ),
-                  StatusBadge(label: o.status.label, tone: whOrderTone(o.status)),
-                ],
-              ),
-              const SizedBox(height: 10),
-              _Line(
-                icon: Icons.local_pharmacy_outlined,
-                text: [
-                  o.pharmacyName ?? 'صيدلية',
-                  if ((o.pharmacyCity ?? '').isNotEmpty) o.pharmacyCity!,
-                ].join(' — '),
-                color: cs.primary,
-              ),
-              if ((o.pharmacyAddress ?? '').isNotEmpty) ...[
-                const SizedBox(height: 6),
-                _Line(
-                    icon: Icons.place_outlined,
-                    text: 'عنوان التسليم: ${o.pharmacyAddress}'),
-              ],
-              const SizedBox(height: 6),
-              _Line(
-                  icon: Icons.schedule,
-                  text: 'وصل ${formatSmartTimestamp(o.createdOn)}'),
-              if (o.expectedDeliveryDate != null) ...[
-                const SizedBox(height: 6),
-                _Line(
-                    icon: Icons.event_outlined,
-                    text: 'التسليم المتوقع: '
-                        '${formatSmartTimestamp(o.expectedDeliveryDate!)}'),
-              ],
-            ],
-          ),
-        ),
+    return LayoutBuilder(
+      builder: (context, box) {
+        // عمودُ السعر يسقط حين يضيق اللوح — وهو يُفتح داخل التقسيم
+        // بنصف عرض المحتوى. والإجماليُّ يبقى: هو ما يُقرأ.
+        final roomy = box.maxWidth >= 620;
 
-        const SizedBox(height: AppSpacing.lg),
-        Text('أصناف الطلب (${o.items.length})', style: context.text.titleLarge),
-        const SizedBox(height: AppSpacing.sm),
+        return ListView(
+          padding: EdgeInsets.fromLTRB(context.pageGutter, AppSpacing.md,
+              context.pageGutter, AppSpacing.x3l),
+          children: [
+            _MetaStrip(order: o),
 
-        for (final item in o.items)
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-            child: AppCard(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(item.medicineName, style: context.text.titleSmall),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${item.quantity.toStringAsFixed(0)} ${item.unit}'
-                          '${(item.bonusPercentage ?? 0) > 0 ? ' + ${(item.quantity * item.bonusPercentage! / 100).toStringAsFixed(0)} مجاناً (بونص ${item.bonusPercentage!.toStringAsFixed(0)}٪)' : ''}',
-                          style: context.text.bodySmall?.copyWith(
-                            color: (item.bonusPercentage ?? 0) > 0
-                                ? tk.goldStrong
-                                : tk.hint,
-                          ),
+            const SizedBox(height: AppSpacing.xl),
+            AppSectionHeader(
+              title: 'أصناف الطلب',
+              appIcon: AppIcons.pill,
+              trailing: Text(
+                '${o.items.length} ${o.items.length == 1 ? 'صنف' : 'صنفاً'}',
+                style: context.text.bodySmall?.copyWith(color: tk.hint),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+
+            // جدولٌ مرقَّم لا بطاقاتٌ متراصّة.
+            //
+            // كان كلُّ صنفٍ بطاقةً فيها سطرٌ واحد يجمع الكميةَ والبونصَ
+            // والنسبةَ في جملةٍ واحدة: «10 عبوة + 2 مجاناً (بونص ٢٠٪)».
+            // وهو مقروءٌ لصنفٍ واحد، ولا يُقارَن حين تكون الأصناف عشرين:
+            // لا عمودَ يُمسَح بالعين، ولا ترقيمَ يُشار إليه في محادثة
+            // («الصنف الثالث بديله متاح؟»).
+            _ItemsTable(
+              items: o.items,
+              currency: _currency,
+              freeOf: _freeOf,
+              showUnitPrice: roomy,
+            ),
+
+            const SizedBox(height: AppSpacing.lg),
+
+            // الإجماليُّ لا يأخذ عرضَ الشاشة: أربعةُ أرقامٍ في بطاقةٍ
+            // بعرض ألفٍ ومئتين فراغٌ يحيط برقم.
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 380),
+                child: AppCard(
+                  child: Column(
+                    children: [
+                      _SummaryRow(
+                          label: 'قيمة الأصناف',
+                          value: formatMoneyWith(_itemsTotal, _currency)),
+                      if (_freeUnits > 0) ...[
+                        const SizedBox(height: 4),
+                        _SummaryRow(
+                          label: 'كميات مجانية (بونص)',
+                          value: '${formatQuantity(_freeUnits)} عبوة',
+                          valueColor: tk.goldStrong,
                         ),
                       ],
-                    ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Divider(height: 1, color: cs.outline),
+                      const SizedBox(height: AppSpacing.xs),
+                      Row(
+                        children: [
+                          Expanded(
+                              child: Text('إجمالي الطلب',
+                                  style: context.text.titleSmall)),
+                          Text(formatMoneyWith(_itemsTotal, _currency),
+                              style: context.priceBrandStyle),
+                        ],
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Text(
-                    item.agreedUnitPrice == null
-                        ? '—'
-                        : formatMoneyWith(
-                            item.agreedUnitPrice! * item.quantity, _currency),
-                    style: context.text.bodyMedium,
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
 
-        const SizedBox(height: AppSpacing.xs),
-        AppCard(
-          child: Column(
-            children: [
-              _SummaryRow(
-                  label: 'قيمة الأصناف',
-                  value: formatMoneyWith(_itemsTotal, _currency)),
-              if (_freeUnits > 0) ...[
-                const SizedBox(height: 4),
-                _SummaryRow(
-                  label: 'كميات مجانية (بونص)',
-                  value: '${formatQuantity(_freeUnits)} عبوة',
-                  valueColor: tk.goldStrong,
-                ),
-              ],
-              const SizedBox(height: AppSpacing.xs),
-              Divider(height: 1, color: cs.outline),
-              const SizedBox(height: AppSpacing.xs),
-              Row(
-                children: [
-                  Expanded(
-                      child: Text('إجمالي الطلب', style: context.text.titleSmall)),
-                  Text(formatMoneyWith(_itemsTotal, _currency),
-                      style: context.priceBrandStyle),
-                ],
+            if (o.notes != null && o.notes!.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.lg),
+              AppSectionHeader(
+                  title: 'ملاحظات الصيدلية', appIcon: AppIcons.messageSquare),
+              const SizedBox(height: AppSpacing.sm),
+              AppCard(
+                child: Text(o.notes!, style: context.text.bodyMedium),
               ),
             ],
-          ),
-        ),
 
-        if (o.notes != null && o.notes!.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.md),
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('ملاحظات الصيدلية', style: context.text.titleSmall),
-                const SizedBox(height: 2),
-                Text(o.notes!,
-                    style: context.text.bodySmall?.copyWith(color: tk.hint)),
-              ],
-            ),
-          ),
-        ],
-
-        if (_history.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.md),
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('مسار الطلب', style: context.text.titleSmall),
-                const SizedBox(height: AppSpacing.xs),
-                for (final h in _history)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      '${h.oldStatus.label} ← ${h.newStatus.label} · '
-                      '${h.changedByName} · ${formatSmartTimestamp(h.changedAt)}',
-                      style: context.text.labelSmall?.copyWith(color: tk.hint),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ],
+            // ── «مسار الطلب» حُذف ──────────────────────────────────────
+            // كان سطوراً من «مؤكَّدة ← قيد التجهيز · فلان · أمس» في ذيل
+            // الشاشة. وحالةُ الطلب الآن في شريط الأوامر، وما قبلها سجلٌّ
+            // لا يُتَّخذ عليه قرار — ومن أراده فهو في ملفّ الـPDF.
+            //
+            // والسجلُّ ما يزال يُجلَب: التصديرُ يحمله.
+          ],
+        );
+      },
     );
   }
 
+  /// يفتح محادثة الصيدلية **بجانب** الطلب لا بدلاً منه.
+  ///
+  /// المراسلةُ أثناء مراجعة الطلبية سؤالٌ عن سطرٍ فيها: «الصنف الثالث
+  /// بديله متاح؟». ودفعُ شاشةِ محادثةٍ كاملة يُخفي الطلب الذي يُسأل
+  /// عنه، فيُكتَب السؤال من الذاكرة ثم يُرجَع للتأكّد. واللوحُ الجانبي
+  /// يُبقي الاثنين في العين معاً.
+  ///
+  /// وعلى الهاتف يبقى الدفع: اللوحُ هناك يترك عموداً لا ينفع أيّاً منهما.
   Future<void> _contactPharmacy() async {
     final order = _order!;
     if (order.pharmacyTenantId == null) return;
@@ -394,138 +426,402 @@ class _WhOrderDetailPageState extends ConsumerState<WhOrderDetailPage> {
           .read(whConversationRepositoryProvider)
           .openConversation(otherPartyId: order.pharmacyTenantId!);
       if (!mounted) return;
-      context.push(TRoutes.whConversationDetail(
-        conv.id,
-        conv.otherPartyName,
-        partyId: conv.otherPartyId,
-        partyType: conv.otherPartyType,
-      ));
+
+      // نافذةٌ عائمة لا لوحٌ مثبَّت: الطلبيةُ تبقى مقروءةً كاملةً،
+      // والصندوقُ يُزاح بترويسته إن غطّى السطرَ المسؤولَ عنه.
+      AppFloatingWindow.open(
+        context,
+        id: 'chat-${conv.id}',
+        title: conv.otherPartyName,
+        subtitle: 'بشأن الطلب ${order.orderNumber}',
+        size: const Size(400, 520),
+        builder: (_) => ConversationChatPage(
+          conversationId: conv.id,
+          title: conv.otherPartyName,
+          isWarehouse: true,
+          otherPartyId: conv.otherPartyId,
+          otherPartyType: conv.otherPartyType,
+          embedded: true,
+          // النافذةُ تحمل الاسمَ في ترويستها، فلا تُرسَم ترويستان.
+          showHeader: false,
+        ),
+      );
     } catch (e) {
-      if (mounted) AppSnackbar.error(context, ApiException.from(e).message);
+      if (mounted) AppToast.error(context, ApiException.from(e).message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  void _showActionsSheet() {
+  /// بنودُ قائمة الطلب — تُبنى مرّةً وتُستعمل في موضعين: زرّ «⋯» في
+  /// الشاشة، والزرّ الأيمن على صفّ الطلب في القائمة.
+  List<AppMenuItem> orderMenuItems() {
     final o = _order!;
     final next = o.status.nextAllowed;
     final forward =
         next.where((s) => s != SupplyOrderStatus.cancelled).toList();
     final canReject = next.contains(SupplyOrderStatus.cancelled);
-    final cs = context.colors;
 
-    showModalBottomSheet<void>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius:
-            BorderRadius.vertical(top: Radius.circular(AppRadius.lg)),
+    return [
+      AppMenuItem(
+        label: 'تواصل مع الصيدلية',
+        icon: AppIcons.messageSquare,
+        onTap: o.pharmacyTenantId != null ? _contactPharmacy : null,
+        disabledReason: o.pharmacyTenantId == null
+            ? 'لا حساب صيدليةٍ مرتبطٌ بهذا الطلب'
+            : null,
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-              AppSpacing.page, AppSpacing.lg, AppSpacing.page, AppSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('خيارات الطلب', style: context.text.titleMedium),
-              const SizedBox(height: AppSpacing.sm),
-              if (o.pharmacyTenantId != null) ...[
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.chat_outlined),
-                  title: const Text('تواصل مع الصيدلية'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _contactPharmacy();
-                  },
-                ),
-                if (forward.isNotEmpty || canReject) const Divider(height: 1),
-              ],
-              for (final s in forward) ...[
-                if (s != forward.first) const Divider(height: 1),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.check_circle_outline),
-                  title: Text(switch (s) {
-                    SupplyOrderStatus.confirmed => 'قبول الطلب',
-                    SupplyOrderStatus.processing => 'بدء التجهيز',
-                    SupplyOrderStatus.shipped => 'تأكيد الشحن',
-                    SupplyOrderStatus.delivered => 'تأكيد التسليم',
-                    SupplyOrderStatus.completed => 'إغلاق الطلب',
-                    _ => s.label,
-                  }),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _move(s,
-                        confirmText: switch (s) {
-                          SupplyOrderStatus.confirmed =>
-                            'هل تريد قبول هذا الطلب والالتزام بتجهيزه؟',
-                          SupplyOrderStatus.processing =>
-                            'هل تريد بدء تجهيز هذا الطلب؟',
-                          SupplyOrderStatus.shipped =>
-                            'هل تريد تأكيد شحن هذا الطلب؟',
-                          SupplyOrderStatus.delivered =>
-                            'هل تريد تأكيد تسليم الطلب للصيدلية؟',
-                          SupplyOrderStatus.completed =>
-                            'هل تريد إغلاق هذا الطلب نهائياً؟',
-                          _ =>
-                            'هل تريد تغيير حالة الطلب إلى «${s.label}»؟',
-                        });
-                  },
-                ),
-              ],
-              if (canReject) ...[
-                if (forward.isNotEmpty) const Divider(height: 1),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.cancel_outlined, color: cs.error),
-                  title:
-                      Text('رفض الطلب', style: TextStyle(color: cs.error)),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _move(SupplyOrderStatus.cancelled,
-                        confirmText:
-                            'سيُبلَّغ الصيدلية برفض الطلب، ولا يمكن التراجع عنه.');
-                  },
-                ),
-              ],
-            ],
+      if (forward.isNotEmpty) const AppMenuItem.separator(),
+      for (final s in forward)
+        AppMenuItem(
+          label: switch (s) {
+            SupplyOrderStatus.confirmed => 'قبول الطلب',
+            SupplyOrderStatus.processing => 'بدء التجهيز',
+            SupplyOrderStatus.shipped => 'تأكيد الشحن',
+            SupplyOrderStatus.delivered => 'تأكيد التسليم',
+            SupplyOrderStatus.completed => 'إغلاق الطلب',
+            _ => s.label,
+          },
+          icon: AppIcons.check,
+          onTap: () => _move(
+            s,
+            confirmText: switch (s) {
+              SupplyOrderStatus.confirmed =>
+                'هل تريد قبول هذا الطلب والالتزام بتجهيزه؟',
+              SupplyOrderStatus.processing =>
+                'هل تريد بدء تجهيز هذا الطلب؟',
+              SupplyOrderStatus.shipped => 'هل تريد تأكيد شحن هذا الطلب؟',
+              SupplyOrderStatus.delivered =>
+                'هل تريد تأكيد تسليم الطلب للصيدلية؟',
+              SupplyOrderStatus.completed =>
+                'هل تريد إغلاق هذا الطلب نهائياً؟',
+              _ => 'هل تريد تغيير حالة الطلب إلى «${s.label}»؟',
+            },
           ),
         ),
-      ),
+      if (canReject) ...[
+        const AppMenuItem.separator(),
+        AppMenuItem(
+          label: 'رفض الطلب',
+          icon: AppIcons.x,
+          danger: true,
+          onTap: () => _move(
+            SupplyOrderStatus.cancelled,
+            confirmText:
+                'سيُبلَّغ الصيدلية برفض الطلب، ولا يمكن التراجع عنه.',
+          ),
+        ),
+      ],
+    ];
+  }
+
+  void _showActionsSheet({BuildContext? anchor}) {
+    showAppMenu(
+      context,
+      title: 'خيارات الطلب',
+      anchorContext: anchor,
+      items: orderMenuItems(),
     );
   }
 
-  Widget? _buildActions() {
-    final o = _order!;
+}
 
-    // الشريط يبقى ما دام في الورقة ما يُفعَل — والتواصل مع الصيدلية متاح
-    // دائماً. كان يختفي كلّياً عند الحالات النهائية (مكتمل/ملغى) فيذهب
-    // معه المدخل الوحيد للمحادثة، وهي أحوج ما تكون بعد إغلاق الطلب.
-    final hasAnyAction =
-        o.status.nextAllowed.isNotEmpty || o.pharmacyTenantId != null;
-    if (!hasAnyAction) return null;
+/// شريطُ تعريف الطلبية — من طلب وأين ومتى.
+///
+/// كان بطاقةً بأربعة أسطرٍ مكدّسة تحت بعضها كلٌّ بأيقونته، وهو شكلُ
+/// الهاتف: عمودٌ واحد ضيّق. وعلى سطح المكتب تُصفّ الحقول في سطرٍ
+/// يُمسَح بنظرة، ويلتفّ متى ضاق.
+class _MetaStrip extends StatelessWidget {
+  const _MetaStrip({required this.order});
 
+  final SupplyOrderDetail order;
+
+  @override
+  Widget build(BuildContext context) {
+    final o = order;
+
+    final fields = <List<String>>[
+      [
+        'الصيدلية',
+        [
+          o.pharmacyName ?? 'صيدلية',
+          if ((o.pharmacyCity ?? '').isNotEmpty) o.pharmacyCity!,
+        ].join(' — '),
+      ],
+      if ((o.pharmacyAddress ?? '').isNotEmpty)
+        ['عنوان التسليم', o.pharmacyAddress!],
+      ['وصل', formatSmartTimestamp(o.createdOn)],
+      if (o.expectedDeliveryDate != null)
+        ['التسليم المتوقع', formatSmartTimestamp(o.expectedDeliveryDate!)],
+    ];
+
+    return AppCard(
+      child: Wrap(
+        spacing: AppSpacing.x3l,
+        runSpacing: AppSpacing.md,
+        children: [
+          for (final f in fields) _MetaField(label: f[0], value: f[1]),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetaField extends StatelessWidget {
+  const _MetaField({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      // لا تتمدّد بلا حدّ ولا تُسحَق: حقلان في السطر على الأقلّ.
+      constraints: const BoxConstraints(maxWidth: 320),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style:
+                context.text.labelSmall?.copyWith(color: context.tokens.hint),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: context.text.bodyMedium,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// أعراضُ أعمدة الأصناف — مُعرَّفةٌ مرّةً ليتطابق الرأسُ والصفّ.
+const double _colNum = 44;
+const int _flexName = 5;
+const int _flexQty = 2;
+const int _flexBonus = 2;
+const int _flexPrice = 2;
+const int _flexTotal = 3;
+
+/// جدولُ أصناف الطلبية — مرقَّمٌ، وبعمودٍ لكلِّ رقم.
+///
+/// ليس [AppDataTable]: ذاك يُمرِّر صفوفَه بنفسه فيلزمه ارتفاعٌ محدود،
+/// وهذه الأصنافُ تجري مع تمرير الصفحة. وهي كذلك ليست بياناتٍ تُفرَز
+/// ولا تُحدَّد — هي سطورُ فاتورة، وترتيبُها جزءٌ منها.
+class _ItemsTable extends StatelessWidget {
+  const _ItemsTable({
+    required this.items,
+    required this.currency,
+    required this.freeOf,
+    required this.showUnitPrice,
+  });
+
+  final List<SupplyOrderItem> items;
+  final String currency;
+  final double Function(SupplyOrderItem) freeOf;
+  final bool showUnitPrice;
+
+  @override
+  Widget build(BuildContext context) {
     final cs = context.colors;
+
+    if (items.isEmpty) {
+      return AppCard(
+        child: Text(
+          'لا أصناف في هذه الطلبية',
+          style: context.text.bodySmall?.copyWith(color: context.tokens.hint),
+        ),
+      );
+    }
+
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          _HeaderRow(showUnitPrice: showUnitPrice),
+          Divider(height: 1, color: cs.outline),
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) Divider(height: 1, color: cs.outline),
+            _ItemRow(
+              index: i + 1,
+              item: items[i],
+              free: freeOf(items[i]),
+              currency: currency,
+              showUnitPrice: showUnitPrice,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _HeaderRow extends StatelessWidget {
+  const _HeaderRow({required this.showUnitPrice});
+
+  final bool showUnitPrice;
+
+  @override
+  Widget build(BuildContext context) {
     final tk = context.tokens;
-    return SafeArea(
-      top: false,
-      child: Container(
-        decoration: BoxDecoration(
-          color: cs.surface,
-          border: Border(top: BorderSide(color: cs.outline)),
-          boxShadow: tk.navShadow,
-        ),
-        padding: const EdgeInsets.fromLTRB(
-            AppSpacing.page, AppSpacing.md, AppSpacing.page, AppSpacing.md),
-        child: AppButton(
-          label: 'خيارات إضافية',
-          icon: Icons.tune_outlined,
-          loading: _busy,
-          onPressed: _busy ? null : _showActionsSheet,
-        ),
+    final style =
+        context.text.labelSmall?.copyWith(color: tk.hint, letterSpacing: 0.3);
+
+    return Container(
+      color: tk.surfaceAlt,
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+      child: Row(
+        children: [
+          SizedBox(width: _colNum, child: Text('#', style: style)),
+          Expanded(flex: _flexName, child: Text('الصنف', style: style)),
+          Expanded(
+            flex: _flexQty,
+            child: Text('المطلوب', style: style, textAlign: TextAlign.end),
+          ),
+          Expanded(
+            flex: _flexBonus,
+            child: Text('البونص', style: style, textAlign: TextAlign.end),
+          ),
+          if (showUnitPrice)
+            Expanded(
+              flex: _flexPrice,
+              child:
+                  Text('سعر الوحدة', style: style, textAlign: TextAlign.end),
+            ),
+          Expanded(
+            flex: _flexTotal,
+            child: Text('الإجمالي', style: style, textAlign: TextAlign.end),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ItemRow extends StatelessWidget {
+  const _ItemRow({
+    required this.index,
+    required this.item,
+    required this.free,
+    required this.currency,
+    required this.showUnitPrice,
+  });
+
+  final int index;
+  final SupplyOrderItem item;
+  final double free;
+  final String currency;
+  final bool showUnitPrice;
+
+  @override
+  Widget build(BuildContext context) {
+    final tk = context.tokens;
+    final maker = item.manufacturerName;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+      child: Row(
+        children: [
+          // الرقمُ يُشار إليه: «الصنف الثالث بديله متاح؟».
+          SizedBox(
+            width: _colNum,
+            child: Text(
+              '$index',
+              style: context.text.bodySmall?.copyWith(
+                color: tk.hint,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          Expanded(
+            flex: _flexName,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  item.medicineName,
+                  style: context.text.bodyMedium,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (maker != null && maker.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    maker,
+                    style: context.text.labelSmall?.copyWith(color: tk.hint),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Expanded(
+            flex: _flexQty,
+            child: Text(
+              '${formatQuantity(item.quantity)} ${item.unit}',
+              style: context.text.bodyMedium,
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          Expanded(
+            flex: _flexBonus,
+            // شرطةٌ لا فراغ: الفراغُ يُقرأ «لم يُحسَب»، والشرطةُ تقول
+            // «لا بونصَ هنا».
+            child: free <= 0
+                ? Text(
+                    '—',
+                    style: context.text.bodySmall?.copyWith(color: tk.hint),
+                    textAlign: TextAlign.end,
+                  )
+                : Text(
+                    '+${formatQuantity(free)}',
+                    style: context.text.bodyMedium?.copyWith(
+                      color: tk.goldStrong,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+          ),
+          if (showUnitPrice)
+            Expanded(
+              flex: _flexPrice,
+              child: Text(
+                item.agreedUnitPrice == null
+                    ? '—'
+                    : formatAmount(item.agreedUnitPrice!, currency),
+                style: context.text.bodySmall?.copyWith(color: tk.hint),
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          Expanded(
+            flex: _flexTotal,
+            child: Text(
+              item.agreedUnitPrice == null
+                  ? '—'
+                  : formatMoneyWith(
+                      item.agreedUnitPrice! * item.quantity, currency),
+              style: context.text.bodyMedium,
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -552,32 +848,6 @@ class _SummaryRow extends StatelessWidget {
   }
 }
 
-class _Line extends StatelessWidget {
-  const _Line({required this.icon, required this.text, this.color});
-  final IconData icon;
-  final String text;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = color ?? context.colors.onSurfaceVariant;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 2),
-          child: Icon(icon, size: 15, color: c),
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(text, style: context.text.bodySmall?.copyWith(color: c)),
-        ),
-      ],
-    );
-  }
-}
-
-// ── توليد PDF فاتورة توريد رسمية (من منظور المستودع) ─────────────────────
 double _whFreeUnitsOf(SupplyOrderItem i) => i.freeQuantity > 0
     ? i.freeQuantity
     : i.quantity * ((i.bonusPercentage ?? 0) / 100);

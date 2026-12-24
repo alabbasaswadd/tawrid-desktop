@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:tawrid_app/app/theme/app_spacing.dart';
 import 'package:tawrid_app/app/theme/app_tokens_ext.dart';
+import 'package:tawrid_app/core/platform/platform_caps.dart';
 
 import 'app_icon.dart';
 
@@ -18,6 +19,7 @@ class AppSearchBar extends StatefulWidget {
     this.onClearTap,
     this.readOnly = false,
     this.autofocus = false,
+    this.focusNode,
     super.key,
   });
 
@@ -33,6 +35,10 @@ class AppSearchBar extends StatefulWidget {
   final VoidCallback? onClearTap;
   final bool readOnly;
   final bool autofocus;
+
+  /// يُمكّن `Ctrl+F` من القفز إلى الحقل — تُمرّره الشاشةُ إلى
+  /// [AppScreenIntents] نفسَه.
+  final FocusNode? focusNode;
 
   @override
   State<AppSearchBar> createState() => _AppSearchBarState();
@@ -92,6 +98,7 @@ class _AppSearchBarState extends State<AppSearchBar> {
           Expanded(
             child: TextField(
               controller: _ctrl,
+              focusNode: widget.focusNode,
               onChanged: widget.onChanged,
               onSubmitted: widget.onSubmitted,
               onTap: widget.onTap,
@@ -120,7 +127,12 @@ class _AppSearchBarState extends State<AppSearchBar> {
               borderRadius: BorderRadius.circular(AppRadius.full),
               child: Icon(Icons.close, size: 18, color: cs.onSurfaceVariant),
             ),
-          ] else if (!_hasText && widget.onScanTap != null) ...[
+            // المسحُ بالكاميرا حيث توجد كاميرا. الحارس هنا — في المكوّن —
+            // لا في الشاشات: أحدَ عشرَ نداءً يمرّ من هذا الزرّ، وحمايةٌ
+            // في شاشةٍ تترك العشر.
+          ] else if (!_hasText &&
+              widget.onScanTap != null &&
+              kHasCameraScanner) ...[
             const SizedBox(width: 10),
             InkWell(
               onTap: widget.onScanTap,

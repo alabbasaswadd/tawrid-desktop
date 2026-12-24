@@ -400,25 +400,15 @@ class _WhOfferDetailPageState extends ConsumerState<WhOfferDetailPage> {
   }
 
   Future<void> _stop() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('إيقاف العرض'),
-        content:
-            const Text('لن تراه الصيدليات بعد الإيقاف، ولا يمكن التراجع عنه.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('تراجع')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: context.colors.error),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('إيقاف'),
-          ),
-        ],
-      ),
+    final ok = await AppDialog.confirm(
+      context,
+      title: 'إيقاف العرض',
+      message: 'لن تراه الصيدليات بعد الإيقاف، ولا يمكن التراجع عنه.',
+      confirmLabel: 'إيقاف',
+      cancelLabel: 'تراجع',
+      danger: true,
     );
-    if (ok != true) return;
+    if (!ok) return;
 
     setState(() => _busy = true);
     try {
@@ -435,37 +425,67 @@ class _WhOfferDetailPageState extends ConsumerState<WhOfferDetailPage> {
 
   @override
   Widget build(BuildContext context) {
+    final o = _offer;
+    final isDraft = o?.status == SalesOfferStatus.draft;
+    final closed = o != null &&
+        (o.status == SalesOfferStatus.expired ||
+            o.status == SalesOfferStatus.cancelled);
+
     return Scaffold(
-      appBar: InnerTopBar(
-        title: 'تفاصيل العرض',
-        trailing: _offer == null
-            ? null
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ExportButton<SalesOfferItem>(
-                    compact: true,
-                    fileName: 'عرض-${_offer!.title}',
-                    title: _offer!.title,
-                    // الاسم في الترويسة لا في العنوان الفرعي: موضعٌ
-                    // واحد لمُصدِّر التقرير في كل تصدير.
-                    issuer: _offer!.warehouseName,
-                    subtitle: 'أصناف العرض',
-                    sheetName: 'أصناف العرض',
-                    facts: _exportFacts(_offer!),
-                    columns: _itemColumns(_offer!.currency),
-                    rows: _offer!.items,
-                  ),
-                  IconButton(
-                    tooltip: 'التعليقات',
-                    icon: const Icon(Icons.chat_bubble_outline, size: 20),
-                    onPressed: _openChat,
-                  ),
-                ],
-              ),
+      appBar: AppCommandBar(
+        crumbs: [
+          Crumb('عروضي', onTap: () => Navigator.of(context).maybePop()),
+          Crumb(o?.title ?? 'تفاصيل العرض'),
+        ],
+        showRefresh: true,
+        onRefresh: _loading ? null : _load,
+        actions: [
+          if (o != null)
+            ExportButton<SalesOfferItem>(
+              compact: true,
+              fileName: 'عرض-${o.title}',
+              title: o.title,
+              // الاسم في الترويسة لا في العنوان الفرعي: موضعٌ
+              // واحد لمُصدِّر التقرير في كل تصدير.
+              issuer: o.warehouseName,
+              subtitle: 'أصناف العرض',
+              sheetName: 'أصناف العرض',
+              facts: _exportFacts(o),
+              columns: _itemColumns(o.currency),
+              rows: o.items,
+            ),
+          AppToolbarButton(
+            label: 'التعليقات',
+            icon: AppIcons.messageSquare,
+            iconOnly: true,
+            tooltip: 'تعليقات العرض',
+            onPressed: o == null ? null : _openChat,
+          ),
+          // الإجراءاتُ صعدت من شريط الأسفل: ذاك موضعُ الإبهام لا الفأرة،
+          // وكان يحجب آخرَ صفٍّ من أقلام العرض.
+          if (o != null && !closed) ...[
+            AppToolbarButton(
+              label: 'إيقاف العرض',
+              icon: AppIcons.x,
+              danger: true,
+              onPressed: _busy ? null : _stop,
+            ),
+            AppToolbarButton(
+              // الخادم لا يتيح تعديل عرض بعد إنشائه، فالزرّ الرئيسي هو
+              // النشر للمسودة — ولا نَعِد بـ«تعديل العرض» كما في التصميم.
+              label: isDraft ? 'نشر العرض' : 'العرض منشور',
+              icon: AppIcons.check,
+              primary: true,
+              onPressed: isDraft && !_busy ? _publish : null,
+              tooltip: isDraft ? null : 'العرض منشورٌ بالفعل',
+            ),
+          ],
+        ],
       ),
-      body: _buildBody(),
-      bottomNavigationBar: _offer == null ? null : _buildActions(),
+      body: AppScreenIntents(
+        onRefresh: _loading ? null : _load,
+        child: _buildBody(),
+      ),
     );
   }
 
@@ -538,53 +558,6 @@ class _WhOfferDetailPageState extends ConsumerState<WhOfferDetailPage> {
 
   // الإجراءات تتبع الحالة: المسودة تُنشر، والمنشور يُوقَف، وما انتهى أو
   // أُوقف لا إجراء عليه — فلا يظهر شريط أصلاً.
-  Widget? _buildActions() {
-    final o = _offer!;
-    if (o.status == SalesOfferStatus.expired ||
-        o.status == SalesOfferStatus.cancelled) {
-      return null;
-    }
-
-    final cs = context.colors;
-    final tk = context.tokens;
-    final isDraft = o.status == SalesOfferStatus.draft;
-
-    return SafeArea(
-      top: false,
-      child: Container(
-        decoration: BoxDecoration(
-          color: cs.surface,
-          border: Border(top: BorderSide(color: cs.outline)),
-          boxShadow: tk.navShadow,
-        ),
-        padding: const EdgeInsets.fromLTRB(
-            AppSpacing.page, AppSpacing.md, AppSpacing.page, AppSpacing.md),
-        child: Row(
-          children: [
-            Expanded(
-              flex: 3,
-              child: AppButton(
-                // الخادم لا يتيح تعديل عرض بعد إنشائه، فالزرّ الرئيسي هو
-                // النشر للمسودة — ولا نَعِد بـ«تعديل العرض» كما في التصميم.
-                label: isDraft ? 'نشر العرض' : 'العرض منشور',
-                loading: _busy && isDraft,
-                onPressed: isDraft && !_busy ? _publish : null,
-              ),
-            ),
-            const SizedBox(width: AppSpacing.md),
-            Expanded(
-              flex: 2,
-              child: AppButton(
-                label: 'إيقاف العرض',
-                variant: AppButtonVariant.danger,
-                onPressed: _busy ? null : _stop,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// ترويسة العرض — العنوان وحاله وحقائقه في شريطٍ واحد.

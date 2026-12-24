@@ -38,11 +38,8 @@ class _PhEditOrderPageState extends ConsumerState<PhEditOrderPage> {
   }
 
   Future<void> _pickItems() async {
-    final picked = await showModalBottomSheet<List<_EditItem>>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    final picked = await showAppModal<List<_EditItem>>(
+      context,
       builder: (_) => _CatalogPickerSheet(already: _items),
     );
     if (picked == null) return;

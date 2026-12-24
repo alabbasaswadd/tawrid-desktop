@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tawrid_app/app/theme/app_spacing.dart';
 import 'package:tawrid_app/app/theme/app_tokens_ext.dart';
 import 'package:tawrid_app/core/network/api_exception.dart';
+import 'package:tawrid_app/core/notifications/message_sound.dart';
 import 'package:tawrid_app/models/notification_models.dart';
 import 'package:tawrid_app/repositories/notification_repository.dart';
 import 'package:tawrid_app/shared/ui/ui.dart';
@@ -75,8 +76,21 @@ class _NotificationSettingsPageState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('إعدادات الإشعارات')),
-      body: RefreshIndicator(onRefresh: _load, child: _buildBody()),
+      appBar: AppCommandBar(
+        crumbs: [
+          // تُدفَع من «حسابي»، فلها محطّةٌ تعود إليها.
+          Crumb('حسابي', onTap: () => Navigator.of(context).maybePop()),
+          const Crumb('إعدادات الإشعارات'),
+        ],
+        showRefresh: true,
+        onRefresh: _loading ? null : _load,
+      ),
+      // السحبُ للتحديث رحل: لا إبهامَ يسحب شاشةَ مكتب. وحلّ محلَّه
+      // زرٌّ في الشريط و‍F5.
+      body: AppScreenIntents(
+        onRefresh: _loading ? null : _load,
+        child: _buildBody(),
+      ),
     );
   }
 
@@ -84,24 +98,19 @@ class _NotificationSettingsPageState
     if (_loading) return const AppDetailSkeleton();
     if (_error != null) return ErrorState.of(_error!, onRetry: _load);
 
+    // خلوُّ كتالوج الخادم لا يُخفي ما لا يأتي منه.
+    //
+    // كانت الشاشةُ ترجع بحالةِ فراغٍ قبل أن تبني شيئاً، فيختفي معها
+    // مفتاحُ النغمة — وهو إعدادٌ محلّيٌّ لا شأنَ للخادم به. فيُبنى
+    // الجسمُ كاملاً، وتُوضَع حالةُ الفراغ في موضع القائمة وحدها.
     final settings = _settings ?? const <NotificationSetting>[];
-    if (settings.isEmpty) {
-      return ListView(
-        children: const [
-          SizedBox(height: AppSpacing.x3l),
-          EmptyState(
-            icon: Icons.tune,
-            message: 'لا أنواع إشعارات متاحة لهذا الحساب',
-          ),
-        ],
-      );
-    }
 
     final tk = context.tokens;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.lg, AppSpacing.md, AppSpacing.lg, AppSpacing.x3l),
+    return BoardContent(
+      child: ListView(
+      padding: EdgeInsets.fromLTRB(context.pageGutter, AppSpacing.md,
+          context.pageGutter, AppSpacing.x3l),
       children: [
         Text(
           'هذه المفاتيح تتحكّم بالتنبيه الفوري فقط — كل إشعار يُحفظ في الصندوق '
@@ -109,9 +118,81 @@ class _NotificationSettingsPageState
           style: context.text.bodySmall?.copyWith(color: tk.hint),
         ),
         const SizedBox(height: AppSpacing.md),
+
+        // ── التنبيه الصوتي ───────────────────────────────────────────
+        // محلُّه هنا لا في «حسابي»: هو تفضيلُ إشعارٍ كبقيّة ما في هذه
+        // الشاشة. والفرقُ أنه محلّيٌّ لهذا الجهاز — لا يسافر مع الحساب
+        // إلى جهازٍ آخر، فيقوله سطرُه.
+        AppCard(
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('نغمة عند وصول رسالة',
+                        style: context.text.titleSmall),
+                    const SizedBox(height: 2),
+                    Text(
+                      'نغمةُ تنبيه ويندوز القصيرة، تُسمَع في أيّ شاشةٍ كنت. '
+                      'ومستواها من إعدادات صوت النظام.',
+                      style:
+                          context.text.bodySmall?.copyWith(color: tk.hint),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Row(
+                      children: [
+                        Icon(Icons.computer_outlined, size: 13, color: tk.hint),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            'إعدادُ هذا الجهاز وحده',
+                            style: context.text.labelSmall
+                                ?.copyWith(color: tk.hint),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Switch(
+                value: ref.watch(messageSoundProvider),
+                onChanged: (v) =>
+                    ref.read(messageSoundProvider.notifier).set(v),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: AppSpacing.lg),
+
+        // بطاقتان في السطر متى اتّسع: المفاتيحُ قصيرةٌ، وعمودٌ واحدٌ
+        // منها على شاشةٍ عريضة خيطٌ وسط فراغ.
+        if (settings.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.x2l),
+            child: EmptyState(
+              icon: Icons.tune,
+              message: 'لا أنواع إشعارات متاحة لهذا الحساب',
+            ),
+          )
+        else
+        LayoutBuilder(
+          builder: (context, box) {
+            final two = box.maxWidth >= 720;
+            final width =
+                two ? (box.maxWidth - AppSpacing.md) / 2 : box.maxWidth;
+            return Wrap(
+              spacing: AppSpacing.md,
+              runSpacing: AppSpacing.md,
+              children: [
         for (final s in settings)
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+          SizedBox(
+            width: width,
             child: AppCard(
               child: Row(
                 children: [
@@ -133,9 +214,18 @@ class _NotificationSettingsPageState
                             children: [
                               Icon(Icons.lock_outline, size: 13, color: tk.hint),
                               const SizedBox(width: 4),
-                              Text('إشعار نظام — لا يمكن تعطيله',
+                              // يتقلّص بما بقي: البطاقةُ صارت نصفَ عرضٍ
+                              // في شبكةٍ من عمودين، وسطرٌ لا يتقلّص
+                              // يفيض بما نقص.
+                              Flexible(
+                                child: Text(
+                                  'إشعار نظام — لا يمكن تعطيله',
                                   style: context.text.labelSmall
-                                      ?.copyWith(color: tk.hint)),
+                                      ?.copyWith(color: tk.hint),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ],
                           ),
                         ],
@@ -159,7 +249,12 @@ class _NotificationSettingsPageState
               ),
             ),
           ),
+              ],
+            );
+          },
+        ),
       ],
+      ),
     );
   }
 }

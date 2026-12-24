@@ -111,10 +111,8 @@ class _PhOrdersPageState extends ConsumerState<PhOrdersPage> {
   _SortMode _sortMode = _SortMode.createdAt;
 
   void _showSortSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg))),
+    showAppModal<void>(
+      context,
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(

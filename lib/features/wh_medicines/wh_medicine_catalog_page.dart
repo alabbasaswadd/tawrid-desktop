@@ -27,6 +27,7 @@ class _WhMedicineCatalogPageState extends ConsumerState<WhMedicineCatalogPage> {
   static const int _pageSize = 30;
 
   final _searchController = TextEditingController();
+  final _searchFocus = FocusNode(debugLabel: 'catalogSearch');
   final _scrollController = ScrollController();
   Timer? _debounce;
 
@@ -54,6 +55,7 @@ class _WhMedicineCatalogPageState extends ConsumerState<WhMedicineCatalogPage> {
   void dispose() {
     _debounce?.cancel();
     _searchController.dispose();
+    _searchFocus.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -148,13 +150,11 @@ class _WhMedicineCatalogPageState extends ConsumerState<WhMedicineCatalogPage> {
       }
     }
     if (!mounted) return;
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: context.colors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+    // لوحٌ جانبي لا حوار: التصفيةُ تُقرأ مع الشبكة التي تُصفّيها،
+    // وحوارٌ مركزي يحجب ما يراد النظرُ إليه أثناء الاختيار.
+    final picked = await showAppSidePanel<String>(
+      context,
+      title: 'تصفية بالشركة',
       builder: (_) => _ManufacturerPickerSheet(
         items: _manufacturers ?? const [],
         selected: _manufacturer,
@@ -196,8 +196,18 @@ class _WhMedicineCatalogPageState extends ConsumerState<WhMedicineCatalogPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const InnerTopBar(title: 'الكتالوج العام'),
-      body: Column(
+      appBar: AppCommandBar(
+        crumbs: [
+          Crumb('أدويتي', onTap: () => Navigator.of(context).maybePop()),
+          const Crumb('الكتالوج العام'),
+        ],
+        showRefresh: true,
+        onRefresh: _loading ? null : () => _runSearch(reset: true),
+      ),
+      body: AppScreenIntents(
+        onRefresh: _loading ? null : () => _runSearch(reset: true),
+        searchFocusNode: _searchFocus,
+        child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -206,6 +216,7 @@ class _WhMedicineCatalogPageState extends ConsumerState<WhMedicineCatalogPage> {
             // الشاشات: عدسة في بداية القراءة وباركود في الطرف المقابل.
             child: AppSearchBar(
               controller: _searchController,
+              focusNode: _searchFocus,
               hint: 'ابحث باسم الدواء أو المادة الفعالة…',
               onChanged: _onSearchChanged,
               onSubmitted: (_) => _runSearch(reset: true),
@@ -219,6 +230,8 @@ class _WhMedicineCatalogPageState extends ConsumerState<WhMedicineCatalogPage> {
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
+                    // يفتح لوحاً جانبياً لا حواراً: الشبكةُ تبقى مرئيةً
+                    // أثناء الاختيار — وهي ما يُصفّى.
                     onPressed: _pickManufacturer,
                     icon: const Icon(Icons.factory_outlined, size: 18),
                     label: Align(
@@ -271,6 +284,7 @@ class _WhMedicineCatalogPageState extends ConsumerState<WhMedicineCatalogPage> {
             ),
           Expanded(child: _buildBody()),
         ],
+        ),
       ),
     );
   }

@@ -50,13 +50,10 @@ class _WhAnnouncementsPageState extends ConsumerState<WhAnnouncementsPage> {
   }
 
   void _showCreateSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg)),
-      ),
+    showAppModal<void>(
+      context,
+      title: 'إعلان خصم جديد',
+      size: AppModalSize.medium,
       builder: (_) => _CreateAnnouncementSheet(onCreated: _load),
     );
   }
@@ -64,14 +61,98 @@ class _WhAnnouncementsPageState extends ConsumerState<WhAnnouncementsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const InnerTopBar(title: 'الإعلانات'),
-      body: _buildBody(),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _showCreateSheet,
-        icon: AppIcon(AppIcons.plus, size: 20, color: context.colors.onPrimary),
-        label: const Text('إعلان جديد'),
+      appBar: AppCommandBar(
+        // تُدفَع من «حسابي»، فلها محطّةٌ تعود إليها.
+        crumbs: [
+          Crumb('حسابي', onTap: () => Navigator.of(context).maybePop()),
+          const Crumb('إعلانات الخصم'),
+        ],
+        showRefresh: true,
+        onRefresh: _loading ? null : _load,
+        actions: [
+          AppToolbarButton(
+            label: 'إعلان جديد',
+            icon: AppIcons.plus,
+            shortcut: 'Ctrl+N',
+            primary: true,
+            onPressed: _showCreateSheet,
+          ),
+        ],
+      ),
+      body: AppScreenIntents(
+        onRefresh: _loading ? null : _load,
+        onNew: _showCreateSheet,
+        child: _buildBody(),
       ),
     );
+  }
+
+  /// أعمدةُ جدول الإعلانات.
+  List<AppTableColumn<WarehouseAnnouncement>> _tableColumns() {
+    final tk = context.tokens;
+    final now = DateTime.now();
+    return [
+      AppTableColumn<WarehouseAnnouncement>(
+        header: 'الإعلان',
+        flex: 4,
+        sortBy: (a) => a.title,
+        cell: (ctx, a) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            if ((a.body ?? '').isNotEmpty)
+              Text(a.body!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: ctx.text.labelSmall?.copyWith(color: tk.hint)),
+          ],
+        ),
+      ),
+      AppTableColumn<WarehouseAnnouncement>(
+        header: 'الخصم',
+        width: 104,
+        numeric: true,
+        sortBy: (a) => a.discountValue,
+        cell: (_, a) => Text(
+          // ١ = نسبة مئوية، وما عداه مبلغ — كما في بطاقة الإعلان.
+          a.discountType == 1
+              ? '${formatQuantity(a.discountValue)}٪'
+              : formatQuantity(a.discountValue),
+        ),
+      ),
+      AppTableColumn<WarehouseAnnouncement>(
+        header: 'ساري حتى',
+        width: 112,
+        sortBy: (a) => a.validUntil,
+        cell: (ctx, a) => Text(
+          _day(a.validUntil),
+          style: ctx.text.labelSmall?.copyWith(
+            color: a.validUntil.isBefore(now) ? tk.hint : null,
+          ),
+        ),
+      ),
+      AppTableColumn<WarehouseAnnouncement>(
+        header: 'الحالة',
+        width: 104,
+        sortBy: (a) => a.validUntil.isBefore(now) ? 1 : 0,
+        cell: (_, a) {
+          final expired = a.validUntil.isBefore(now);
+          return StatusBadge(
+            label: expired ? 'منتهٍ' : (a.isActive ? 'سارٍ' : 'متوقف'),
+            tone: expired
+                ? StatusTone.neutral
+                : (a.isActive ? StatusTone.success : StatusTone.neutral),
+          );
+        },
+      ),
+    ];
+  }
+
+  static String _day(DateTime d) {
+    final l = d.toLocal();
+    return '${l.year}/${l.month.toString().padLeft(2, '0')}/'
+        '${l.day.toString().padLeft(2, '0')}';
   }
 
   Widget _buildBody() {
@@ -86,14 +167,23 @@ class _WhAnnouncementsPageState extends ConsumerState<WhAnnouncementsPage> {
       );
     }
 
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(
-            AppSpacing.page, AppSpacing.sm, AppSpacing.page, AppSpacing.x3l),
-        itemCount: items.length,
-        separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
-        itemBuilder: (_, i) => _AnnouncementCard(item: items[i]),
+    return BoardContent(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+            context.pageGutter, AppSpacing.sm, context.pageGutter, 0),
+        child: AppDataTable<WarehouseAnnouncement>(
+          rows: items,
+          rowId: (a) => a.id,
+          columns: _tableColumns(),
+          // خانةُ الإعلان سطران: عنوانُه ونصُّه.
+          rowHeight: 46,
+          minTableWidth: 600,
+          selectable: false,
+          cardBuilder: (_, a) => Padding(
+            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+            child: _AnnouncementCard(item: a),
+          ),
+        ),
       ),
     );
   }

@@ -379,21 +379,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
 
       // تفاصيل عرض البيع عند المستودع — شاشة مالك لا شاشة شراء
-      GoRoute(
-        path: TRoutes.whOfferDetailPattern,
-        parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, state) =>
-            WhOfferDetailPage(offerId: state.pathParameters['offerId']!),
-      ),
 
       // تفاصيل الطلب الوارد — شاشة قرار لا ورقة قراءة
-      GoRoute(
-        path: TRoutes.whOrderDetailPattern,
-        parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, state) =>
-            WhOrderDetailPage(orderId: state.pathParameters['orderId']!),
-      ),
-
       // لوح طلبات التسعير للمستودع — يُفتح من عدّاد الرئيسية لا من تبويب
       GoRoute(
         path: TRoutes.whTenders,
@@ -638,13 +625,6 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
 
-      // عروض المستودع — أُزيلت من شريط التنقل لكنّها تظل متاحة من الرئيسية.
-      GoRoute(
-        path: TRoutes.whOffers,
-        parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, _) => const WhOffersPage(),
-      ),
-
       // Warehouse shell — الرئيسية، الطلبات، الرسائل، أدويتي، حسابي.
       StatefulShellRoute.indexedStack(
         builder: (context, _, shell) => WhShell(navigationShell: shell),
@@ -662,6 +642,18 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: TRoutes.whOrders,
                 builder: (_, _) => const WhOrdersPage(),
+                routes: [
+                  // داخل الفرع لا فوق الجذر: الدفعُ إلى التفاصيل يُبقي
+                  // الشريطَ الجانبي وشريطَ الحالة قائمَين. وكان مساراً
+                  // جذرياً يحلّ محلّ الهيكل كلّه، فتختفي أقسامُ
+                  // البرنامج كلّما فُتح طلب.
+                  GoRoute(
+                    path: ':orderId',
+                    builder: (_, state) => WhOrderDetailPage(
+                      orderId: state.pathParameters['orderId']!,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -686,6 +678,30 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: TRoutes.whMore,
                 builder: (_, _) => const WhMorePage(),
+              ),
+            ],
+          ),
+          // ── العروض: فرعٌ سادس ─────────────────────────────────────
+          // كانت مساراً جذرياً يحلّ محلّ الهيكل كلّه، فيختفي الشريطُ
+          // الجانبي وشريطُ الحالة كلّما فُتحت العروض — بخلاف الطلبات.
+          // وأُضيفت آخراً فلا يتغيّر رقمُ فرعٍ قائم؛ وموضعُها في شريط
+          // التنقّل يُحدَّد بـ`branch` لا بترتيب الفروع.
+          //
+          // و«إنشاء عرض» يبقى مساراً جذرياً مقصوداً: معالجٌ يُملأ على
+          // ثلاث مراحل، وإخفاءُ التنقّل فيه يحمي ما كُتب من ضغطةٍ عابرة.
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: TRoutes.whOffers,
+                builder: (_, _) => const WhOffersPage(),
+                routes: [
+                  GoRoute(
+                    path: ':offerId',
+                    builder: (_, state) => WhOfferDetailPage(
+                      offerId: state.pathParameters['offerId']!,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

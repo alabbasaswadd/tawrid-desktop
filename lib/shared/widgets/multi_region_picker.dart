@@ -5,7 +5,8 @@ import 'package:tawrid_app/app/theme/app_colors.dart';
 import 'package:tawrid_app/app/theme/app_spacing.dart';
 import 'package:tawrid_app/models/sales_offer_models.dart';
 import 'package:tawrid_app/repositories/warehouse_service_area_repository.dart';
-import 'package:tawrid_app/shared/ui/app_shimmer.dart';
+import 'package:tawrid_app/core/platform/platform_caps.dart';
+import 'package:tawrid_app/shared/ui/ui.dart';
 
 // مُنتقي مناطق مستهدفة متعددة لعرض البيع — يعرض المناطق المختارة كرقاقات
 // مقروءة، ويفتح ورقة اختيار تعرض **مناطق خدمة المستودع فقط** (لا كل سوريا)
@@ -33,13 +34,12 @@ class MultiRegionPicker extends StatelessWidget {
   final int maxVisible;
 
   Future<void> _openSheet(BuildContext context) async {
-    final result = await showModalBottomSheet<List<TargetRegion>>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+    // `Colors.white` الصلبة كانت تُبقي اللوح أبيضَ في الوضع الداكن —
+    // والسطح يأتي الآن من الثيم.
+    final result = await showAppSidePanel<List<TargetRegion>>(
+      context,
+      title: 'اختر مناطق الاستهداف',
+      subtitle: 'من مناطق خدمة مستودعك فقط',
       builder: (_) => _SelectRegionsSheet(initial: regions),
     );
     if (result != null) onChanged(result);
@@ -185,13 +185,14 @@ class _SelectRegionsSheetState extends ConsumerState<_SelectRegionsSheet> {
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: DraggableScrollableSheet(
+      child: AdaptiveSheetBody(
         initialChildSize: 0.7,
         minChildSize: 0.4,
         maxChildSize: 0.92,
-        expand: false,
         builder: (context, scrollController) => Column(
           children: [
+            // المقبضُ والعنوان للورقة الصاعدة وحدها — اللوحُ يحملهما.
+            if (!kIsDesktopPlatform) ...[
             const SizedBox(height: 10),
             Container(
               width: 42, height: 4,
@@ -213,6 +214,7 @@ class _SelectRegionsSheetState extends ConsumerState<_SelectRegionsSheet> {
               ),
             ),
             const Divider(height: 1),
+            ],
             Expanded(
               child: areas.when(
                 loading: () => const AppListSkeleton(variant: SkeletonVariant.row, count: 5),

@@ -11,7 +11,6 @@ import 'package:tawrid_app/models/supply_order_models.dart';
 import 'package:tawrid_app/repositories/notification_repository.dart';
 import 'package:tawrid_app/repositories/sales_offer_repository.dart';
 import 'package:tawrid_app/repositories/supply_order_repository.dart';
-import 'package:tawrid_app/repositories/warehouse_profile_repository.dart';
 import 'package:tawrid_app/shared/ui/ui.dart';
 import 'package:tawrid_app/shared/widgets/offer_summary_card.dart';
 import 'package:tawrid_app/shared/utils/money.dart';
@@ -52,9 +51,13 @@ class _WhHomePageState extends ConsumerState<WhHomePage> {
     });
     try {
       // الطلبات هي جوهر الشاشة، فهي وحدها التي يُسقط فشلها الصفحة.
+      // مئتان لا خمسون: العدّاداتُ كانت تكفيها آخرُ خمسين، أمّا
+      // مخطّطُ أسبوعين فيحتاج أن تُغطّي الصفحةُ الأسبوعين فعلاً —
+      // وإلّا رسم أيّاماً خاويةً لأن طلباتها خارج الصفحة لا لأنها
+      // كانت خاوية.
       final orders = await ref
           .read(supplyOrderRepositoryProvider)
-          .getWarehouseOrders(limit: 50);
+          .getWarehouseOrders(limit: _ordersWindow);
 
       // العدّادات الجانبية تتحمّل الفشل: عدّادٌ صفر أهون من شاشة خطأ.
       List<SalesOfferSummary> offers;
@@ -79,14 +82,149 @@ class _WhHomePageState extends ConsumerState<WhHomePage> {
     }
   }
 
+  /// كم طلبيةً نجلب. راجع تعليق الجلب.
+  static const int _ordersWindow = 200;
+
+  /// طولُ المخطّط بالأيام.
+  static const int _chartDays = 14;
+
   int get _newOrders =>
       _orders.where((o) => o.status == SupplyOrderStatus.pending).length;
 
-  int get _processing => _orders
-      .where((o) =>
-          o.status == SupplyOrderStatus.confirmed ||
-          o.status == SupplyOrderStatus.processing)
-      .length;
+  /// أوّلُ ساعةٍ من يومٍ — به تُقارن التواريخ بلا أثرٍ للوقت.
+  static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  /// آخرُ يومٍ نثق أنّ طلباته كاملةٌ عندنا.
+  ///
+  /// الخادمُ يردّ الأحدثَ أوّلاً ويقطع عند [_ordersWindow]. فإن امتلأت
+  /// الصفحةُ فثمّةَ طلباتٌ أقدمُ لم تصلنا، وأقدمُ ما وصل يومُه ناقصٌ
+  /// بالضرورة — وما قبله مفقودٌ كلُّه.
+  ///
+  /// فنقطع المخطّطَ عند اليوم الذي يليه، ولا نرسم عموداً نعلم أنّه
+  /// يكذب. ومخطّطٌ أقصرُ صادقٌ خيرٌ من مخطّطٍ كاملِ الطول يقول إنّ
+  /// الحركةَ هدأت وإنّما هدأ جلبُنا.
+  DateTime? get _completeFrom {
+    if (_orders.length < _ordersWindow) return null;
+    final oldest = _orders
+        .map((o) => o.createdOn)
+        .reduce((a, b) => a.isBefore(b) ? a : b);
+    return _day(oldest).add(const Duration(days: 1));
+  }
+
+  /// طلباتُ كلِّ يومٍ في المدّة المرسومة.
+  List<ChartBar> get _dailyBars {
+    final today = _day(DateTime.now());
+    final floor = _completeFrom;
+
+    final bars = <ChartBar>[];
+    for (var i = _chartDays - 1; i >= 0; i--) {
+      final d = today.subtract(Duration(days: i));
+      if (floor != null && d.isBefore(floor)) continue;
+
+      final n = _orders.where((o) => _day(o.createdOn) == d).length;
+      bars.add(ChartBar(
+        value: n,
+        label: '${d.day}',
+        emphasized: d == today,
+        tooltip: '${_arabicDate(d)} — ${n == 0 ? 'لا طلبات' : '$n طلبية'}',
+      ));
+    }
+    return bars;
+  }
+
+  /// ما يُكتب تحت عنوان المخطّط — مداه كما هو لا كما أردناه.
+  ///
+  /// حين يُقتطع المدى لنقص البيانات يُقال ذلك صراحةً، فلا يقرأ
+  /// صاحبُ المستودع «أسبوعين» ويرى عشرةَ أعمدة فيحسبها أيّاماً خاوية.
+  String get _chartSubtitle {
+    final n = _dailyBars.length;
+    if (n >= _chartDays) return 'آخر $_chartDays يوماً';
+    return 'آخر $n يوماً — وما قبلها خارج ما جُلب';
+  }
+
+  static String _arabicDate(DateTime d) =>
+      '${d.day}/${d.month}';
+
+  /// عددُ الطلبات في آخر [days] يوماً.
+  int _ordersIn(int days, {int offsetDays = 0}) {
+    final today = _day(DateTime.now());
+    final end = today.subtract(Duration(days: offsetDays));
+    final start = end.subtract(Duration(days: days - 1));
+    return _orders.where((o) {
+      final d = _day(o.createdOn);
+      return !d.isBefore(start) && !d.isAfter(end);
+    }).length;
+  }
+
+  /// نسبةُ تغيُّر الأسبوع عن سابقه.
+  ///
+  /// تُردّ `null` حين لا سابقةَ تُقاس: أسبوعٌ ماضٍ بلا طلبٍ واحد لا
+  /// يُقسَم عليه، و«زيادةُ ما لا نهاية» ليست خبراً يُقرأ. ويُردّ
+  /// `null` كذلك إن كان الأسبوعُ السابق خارج ما جلبناه، فلا نقارن
+  /// بما لم نره.
+  double? get _weeklyDelta {
+    final floor = _completeFrom;
+    if (floor != null) {
+      final needed = _day(DateTime.now()).subtract(const Duration(days: 13));
+      if (needed.isBefore(floor)) return null;
+    }
+    final prev = _ordersIn(7, offsetDays: 7);
+    if (prev == 0) return null;
+    final now = _ordersIn(7);
+    return (now - prev) / prev * 100;
+  }
+
+  /// مبيعاتُ آخر سبعة أيام — الملغاةُ لا تُحسَب.
+  double get _weeklySales {
+    final today = _day(DateTime.now());
+    final start = today.subtract(const Duration(days: 6));
+    return _orders
+        .where((o) =>
+            o.status != SupplyOrderStatus.cancelled &&
+            !_day(o.createdOn).isBefore(start))
+        .fold<double>(0, (sum, o) => sum + (o.totalAmount ?? 0));
+  }
+
+  /// عملةُ العرض — عملةُ أحدث طلبية، وإلّا الليرة.
+  String get _currency =>
+      _orders.isEmpty ? 'SYP' : _orders.first.currency;
+
+  /// شرائحُ مسار العمل — المفتوحةُ وحدها.
+  ///
+  /// المسلَّمةُ والمكتملةُ والملغاةُ خارجَه: المسارُ يقول «أين يقف
+  /// عملُك الآن»، وما أُغلق لا يقف في مكان.
+  List<PipelineSegment> _pipeline(BuildContext context) {
+    final tk = context.tokens;
+    int n(SupplyOrderStatus s) =>
+        _orders.where((o) => o.status == s).length;
+
+    return [
+      PipelineSegment(
+        label: 'بانتظار التأكيد',
+        count: n(SupplyOrderStatus.pending),
+        color: tk.warning,
+        onTap: () => context.go(TRoutes.whOrders),
+      ),
+      PipelineSegment(
+        label: 'مؤكَّدة',
+        count: n(SupplyOrderStatus.confirmed),
+        color: tk.info,
+        onTap: () => context.go(TRoutes.whOrders),
+      ),
+      PipelineSegment(
+        label: 'قيد التجهيز',
+        count: n(SupplyOrderStatus.processing),
+        color: context.colors.primary,
+        onTap: () => context.go(TRoutes.whOrders),
+      ),
+      PipelineSegment(
+        label: 'مشحونة',
+        count: n(SupplyOrderStatus.shipped),
+        color: tk.gold,
+        onTap: () => context.go(TRoutes.whOrders),
+      ),
+    ];
+  }
 
   List<SalesOfferSummary> get _activeOffers =>
       _offers.where((o) => o.status == SalesOfferStatus.active).toList();
@@ -134,74 +272,43 @@ class _WhHomePageState extends ConsumerState<WhHomePage> {
             if (mounted) await _load(silent: true);
           },
         ),
-        _HomeAction(
-          title: 'أدويتي',
-          description:
-              'قائمة ما تحمله وأسعاره. منها تُبنى العروض، وبها تظهر في '
-              'بحث الصيدليات عن سعر.',
-          icon: AppIcons.pill,
-          onTap: () => context.push(TRoutes.whMedicines),
-        ),
-        _HomeAction(
-          title: 'الطلبيات الواردة',
-          description:
-              'ما طلبته الصيدليات منك: تؤكّده وتجهّزه وتتابع تسليمه '
-              'حتى الإغلاق.',
-          icon: AppIcons.clipboardList,
-          badge: _newOrders > 0 ? '$_newOrders جديد' : null,
-          onTap: () => context.go(TRoutes.whOrders),
-        ),
-        // ── «طلبات التسعير» معلّقةٌ مؤقّتاً ───────────────────────────
-        // بطلب صاحب المنتج، ريثما يستقرّ شكلها. والشاشة نفسها قائمة
-        // ويُوصَل إليها من التبويبات — المحذوف مدخلُها من اللوحة لا هي.
+        // ── «أدويتي» و«الطلبيات الواردة» و«عروضي» رحلت من هنا ──────
+        // ثلاثةُ أزرارٍ تفتح ثلاثَ شاشاتٍ يحملها الشريطُ الجانبي
+        // الدائم على يمين النافذة. والزرُّ الذي يفعل ما تفعله نقرةٌ
+        // أقرب منه ليس اختصاراً — هو ازدحامٌ يُبعد ما لا بديلَ عنه.
         //
-        // تُترك معلّقةً لا تُحذف: إعادتها سطرٌ يُنزَع تعليقه، وحذفُها
-        // يعني إعادة كتابة نصّها وأيقونتها وطريقها من جديد.
-        // _HomeAction(
-        //   title: 'طلبات التسعير',
-        //   description:
-        //       'صيدليات تطلب أسعاراً على أصنافٍ بعينها — تتقدّم بعرضك '
-        //       'قبل انتهاء المهلة.',
-        //   icon: AppIcons.fileText,
-        //   onTap: () => context.go(TRoutes.whTenders),
-        // ),
-        _HomeAction(
-          title: 'عروضي',
-          description:
-              'ما نشرته ومسوّداتك التي تنتظر النشر — تُجدّد مدّتها '
-              'وتُلغيها وترى بنودها.',
-          icon: AppIcons.tag,
-          badge: _draftOffers.isNotEmpty
-              ? '${_draftOffers.length} مسوّدة'
-              : null,
-          onTap: () => context.push(TRoutes.whOffers),
-        ),
+        // وما بقي ليس له مدخلٌ في الشجرة: «إنشاء عرض» و«استيراد
+        // مخزون» إجراءان يبدآن عملاً، لا وجهتان يُنتقل إليهما.
       ];
-
-  static String _greeting() {
-    final h = DateTime.now().hour;
-    if (h < 12) return 'صباح الخير،';
-    if (h < 17) return 'طاب يومك،';
-    return 'مساء الخير،';
-  }
 
   @override
   Widget build(BuildContext context) {
-    final me = ref.watch(warehouseMeProvider).value;
     final unread = ref.watch(whUnreadCountProvider).value ?? 0;
 
+    // اسمُ المستودع وتحيّتُه يحملهما الشريطُ الجانبي أصلاً (ترويستُه
+    // وهويّةُ المستخدم أسفله)، فشريطُ ترحيبٍ يُكرّرهما فوق كل شاشةٍ
+    // رئيسية حشوٌ على سطح المكتب. وما يبقى هنا هو الإجراء: الإشعارات
+    // والتحديث.
     return Scaffold(
-      appBar: WelcomeTopBar(
-        greeting: _greeting(),
-        name: me == null
-            ? 'مستودعي'
-            : me.city.isEmpty
-                ? me.warehouseName
-                : '${me.warehouseName} — ${me.city}',
-        hasUnread: unread > 0,
-        onNotificationsTap: () => context.push(TRoutes.whNotifications),
+      appBar: AppCommandBar(
+        crumbs: const [Crumb('الرئيسية')],
+        showRefresh: true,
+        onRefresh: _loading ? null : _load,
+        actions: [
+          AppToolbarButton(
+            label: unread > 0 ? 'الإشعارات ($unread)' : 'الإشعارات',
+            icon: AppIcons.bell,
+            tooltip: unread > 0
+                ? '$unread إشعاراً غير مقروء'
+                : 'لا إشعارات جديدة',
+            onPressed: () => context.push(TRoutes.whNotifications),
+          ),
+        ],
       ),
-      body: RefreshIndicator(onRefresh: _load, child: _buildBody()),
+      body: AppScreenIntents(
+        onRefresh: _loading ? null : _load,
+        child: _buildBody(),
+      ),
     );
   }
 
@@ -223,11 +330,29 @@ class _WhHomePageState extends ConsumerState<WhHomePage> {
         icon: AppIcons.clipboardList,
         onTap: () => context.go(TRoutes.whOrders),
       ),
+      // طلباتُ الأسبوع ونسبتُها إلى الأسبوع قبله: الرقمُ المجرّد لا
+      // يقول إن كان الأسبوعُ جيّداً، وإنّما يقوله الفرق.
+      SummaryCounter(
+        value: '${_ordersIn(7)}',
+        label: 'طلبية هذا الأسبوع',
+        icon: AppIcons.clock,
+        delta: _weeklyDelta,
+        deltaTooltip: _weeklyDelta == null
+            ? null
+            : 'مقارنةً بالأسبوع السابق (${_ordersIn(7, offsetDays: 7)} طلبية)',
+        onTap: () => context.go(TRoutes.whOrders),
+      ),
+      SummaryCounter(
+        value: formatMoneyWith(_weeklySales, _currency),
+        label: 'مبيعات الأسبوع',
+        icon: AppIcons.tag,
+        onTap: () => context.go(TRoutes.whOrders),
+      ),
       SummaryCounter(
         value: '${_activeOffers.length}',
         label: 'عرضاً سارياً',
         icon: AppIcons.tag,
-        onTap: () => context.push(TRoutes.whOffers),
+        onTap: () => context.go(TRoutes.whOffers),
       ),
       // المسوّدات عدّادٌ قائم بذاته لا رقمٌ مدموج في «السارية»: حالتهما
       // مختلفة، ودمجُهما يقول للمستودع إن عرضه يراه الصيدلي وهو لا يراه.
@@ -236,7 +361,7 @@ class _WhHomePageState extends ConsumerState<WhHomePage> {
           value: '${drafts.length}',
           label: 'مسوّدة تنتظر النشر',
           icon: AppIcons.gift,
-          onTap: () => context.push(TRoutes.whOffers),
+          onTap: () => context.go(TRoutes.whOffers),
         ),
     ];
 
@@ -255,57 +380,103 @@ class _WhHomePageState extends ConsumerState<WhHomePage> {
         // داخلها.
         LayoutBuilder(
           builder: (context, constraints) {
-            final slots = counters.length < 3 ? 3 : counters.length;
-            final width =
-                (constraints.maxWidth - AppSpacing.md * (slots - 1)) / slots;
+            // البلاطةُ تتّسع بما فيها لا بما بقي من الشاشة — لكنّها لا
+            // تترك خانةً فارغة أيضاً. كان الصفُّ يُقسَّم على ثلاثٍ دائماً،
+            // فعدّادان يأخذان ثلثَيه ويبقى الثلثُ فجوةً لا يملؤها شيء.
+            //
+            // والآن: يُقسَم على عددها، ويُحَدّ بسقفٍ فلا يصير العدّادان
+            // بطاقتين بعرض أربعمئة بكسل برقمٍ وكلمتين.
+            const gap = AppSpacing.md;
+            const minWidth = 200.0;
+            const maxWidth = 300.0;
+            final n = counters.length;
+            final avail = constraints.maxWidth;
 
-            return Row(
+            // كم بلاطةً يسع السطر، ثم كم سطراً نحتاج، ثم نُوزّعها
+            // على السطور بالتساوي.
+            //
+            // بلا التوزيع يملأ السطرُ الأولُ ما يسعه ويهبط الفائضُ
+            // وحدَه: خمسةُ عدّاداتٍ على شريطٍ يسع أربعةً تُرى أربعةً
+            // ثم واحداً يتيماً إلى جانبه فراغٌ بعرض ثلاثة.
+            final fit = ((avail + gap) / (minWidth + gap)).floor();
+            final perRow = fit < 1 ? 1 : (fit > n ? n : fit);
+            final rows = (n / perRow).ceil();
+            final balanced = (n / rows).ceil();
+
+            // يُجبَر الكسرُ إلى أسفل: قسمةٌ تعطي ٢٠٠٫٤ تجعل مجموعَ
+            // السطر أعرضَ من مساحته ببُضع كسور، فيهبط آخرُ بلاطةٍ
+            // لسببٍ لا يُرى.
+            final raw = (avail - gap * (balanced - 1)) / balanced;
+            final width = raw.floorToDouble().clamp(minWidth, maxWidth);
+
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
               children: [
-                for (var i = 0; i < counters.length; i++) ...[
-                  if (i > 0) const SizedBox(width: AppSpacing.md),
-                  SizedBox(width: width, child: counters[i]),
-                ],
+                for (final c in counters) SizedBox(width: width, child: c),
               ],
             );
           },
         ),
-        // بانر قيد التجهيز — يظهر فقط حين توجد طلبات تُعالَج.
-        if (_processing > 0) ...[
-          const SizedBox(height: AppSpacing.md),
-          _ProcessingChip(count: _processing, onTap: () => context.go(TRoutes.whOrders)),
-        ],
-
-        // تنبيه العروض المقاربة على الانتهاء — يظهر حين يوجد ما ينتهي فعلاً.
-        if (expiring.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.md),
-          _ExpiryAlert(
-            count: expiring.length,
-            onTap: () => context.push(TRoutes.whOffers),
-          ),
-        ],
-
         const SizedBox(height: AppSpacing.xl),
 
-        // ── ماذا تريد أن تفعل؟ ────────────────────────────────────────
-        // كانت زرَّين بعنوانين مجرّدين. والعنوان وحده يكفي من يعرف
-        // الشاشة أصلاً، ولا يكفي من يفتحها أول مرّة: «استيراد مخزون من
-        // ملف» لا تقول إن الوكيل يقرأ الأعمدة ويُنشئ العروض، ولا تقول
-        // ما الفرق بينها وبين «إنشاء عرض».
-        //
-        // فصارت بطاقاتٍ تحت كلٍّ منها سطرُ شرح. والشاشة عريضة تسعها
-        // ثلاثاً في الصفّ — وهو موضعها الصحيح: لوحةُ عملٍ تُقرأ بنظرة،
-        // لا قائمةُ أزرارٍ تُمرَّر.
-        AppSectionHeader(title: 'ماذا تريد أن تفعل؟', appIcon: AppIcons.plus),
-        const SizedBox(height: AppSpacing.sm),
-        _ActionBoard(actions: _actions(context)),
+        // ── عمودان على المكتب، عمودٌ على الضيّق ───────────────────────
+        // لوحةُ معلوماتٍ تُقرأ بنظرة لا عمودٌ يُمرَّر: «ما ينتظر قرارك»
+        // و«ما تستطيع فعله» سؤالان مختلفان، ووضعُهما تحت بعضٍ على شاشةٍ
+        // عريضة يُخفي الثاني خلف تمريرٍ ويترك نصفَ الشاشة فارغاً.
+        LayoutBuilder(
+          builder: (context, box) {
+            // العتبةُ تُقاس على عرض لوح المحتوى لا على عرض النافذة:
+            // الشريطُ الجانبي يأخذ ٢٢٠ والهوامشُ ٤٨، ونافذةُ ١٤٠٠ على
+            // شاشةٍ بتكبير ١٢٥٪ لا تترك للمحتوى إلا تسعمئة. وعتبةُ
+            // الألف وأربعين كانت تُبقي اللوحةَ عموداً واحداً على نافذةٍ
+            // عريضة فعلاً.
+            final wide = box.maxWidth >= 880;
+            final orders = _ordersColumn(newOrders);
+            final side = _sideColumn(expiring);
 
-        const SizedBox(height: AppSpacing.xl),
+            if (!wide) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // الطلباتُ أولاً: هي ما ينتظر قراراً، والإجراءاتُ
+                  // تبقى متاحةً من الشريط الجانبي على أي حال. وكان
+                  // ترتيبُها الأخير يدفن ما جاء المستخدم من أجله تحت
+                  // تمريرٍ كامل.
+                  orders,
+                  const SizedBox(height: AppSpacing.xl),
+                  side,
+                ],
+              );
+            }
+
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // المؤشّراتُ والإجراءاتُ في بداية القراءة (يميناً)،
+                // والطلباتُ في نهايتها (يساراً) — بطلب صاحب المنتج.
+                Expanded(flex: 5, child: side),
+                const SizedBox(width: AppSpacing.x2l),
+                Expanded(flex: 6, child: orders),
+              ],
+            );
+          },
+        ),
+      ],
+      ),
+    );
+  }
+
+  /// عمودُ «ما ينتظر قرارك».
+  Widget _ordersColumn(List<SupplyOrderSummary> newOrders) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         AppSectionHeader(
           title: 'الطلبات الجديدة',
           trailing: _SeeAllLink(onTap: () => context.go(TRoutes.whOrders)),
         ),
         const SizedBox(height: AppSpacing.sm),
-
         if (newOrders.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: AppSpacing.xl),
@@ -315,7 +486,7 @@ class _WhHomePageState extends ConsumerState<WhHomePage> {
             ),
           )
         else
-          for (final order in newOrders.take(5))
+          for (final order in newOrders.take(6))
             Padding(
               padding: const EdgeInsets.only(bottom: AppSpacing.md),
               child: WhOrderCard(
@@ -327,7 +498,72 @@ class _WhHomePageState extends ConsumerState<WhHomePage> {
               ),
             ),
       ],
-      ),
+    );
+  }
+
+  /// عمودُ التنبيهات وما تستطيع فعله.
+  Widget _sideColumn(List<SalesOfferSummary> expiring) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // ── بانرُ «في سلتك … قيد التجهيز» حُذف ────────────────────────
+        // «السلّة» لغةُ صيدلية: الصيدليُّ يملأ سلّةً ويرسلها طلبية.
+        // والمستودعُ لا سلّةَ له — عنده طلبياتٌ واردةٌ يُجهّزها. فكان
+        // البانرُ يسمّي عملَه باسم عمل غيره.
+        //
+        // وعددُه نفسه يقوله شريطُ «أين يقف العمل» أدقَّ منه: البانرُ
+        // يجمع المؤكَّدةَ وقيدَ التجهيز في رقمٍ واحد، والشريطُ يفصلهما
+        // ويزيد المشحونة.
+
+        // تنبيه العروض المقاربة على الانتهاء — يظهر حين يوجد ما ينتهي فعلاً.
+        if (expiring.isNotEmpty) ...[
+          _ExpiryAlert(
+            count: expiring.length,
+            onTap: () => context.go(TRoutes.whOffers),
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
+
+        // ── المؤشّرات حيث كانت الأزرار ────────────────────────────────
+        // مكانٌ كان يحمل ثلاثةَ مداخلَ مكرّرة، فصار يحمل ما لا تقوله
+        // شاشةٌ أخرى: كيف تجري الحركةُ، وأين يقف العمل.
+        AppSectionHeader(
+          title: 'حركة الطلبات',
+          appIcon: AppIcons.clock,
+          subtitle: _chartSubtitle,
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        AppCard(
+          child: AppBarChart(
+            bars: _dailyBars,
+            emptyMessage: 'لا طلباتٍ في هذه المدّة',
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+
+        AppSectionHeader(
+          title: 'أين يقف العمل',
+          appIcon: AppIcons.clipboardList,
+          subtitle: 'الطلبات المفتوحة موزّعةً على مراحلها',
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        AppCard(
+          child: AppPipelineBar(
+            segments: _pipeline(context),
+            emptyMessage: 'لا طلباتٍ مفتوحة — كلُّ ما لديك مُغلق',
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+
+        // ── ماذا تريد أن تفعل؟ ────────────────────────────────────────
+        // كانت زرَّين بعنوانين مجرّدين. والعنوان وحده يكفي من يعرف
+        // الشاشة أصلاً، ولا يكفي من يفتحها أول مرّة: «استيراد مخزون من
+        // ملف» لا تقول إن الوكيل يقرأ الأعمدة ويُنشئ العروض، ولا تقول
+        // ما الفرق بينها وبين «إنشاء عرض».
+        AppSectionHeader(title: 'ماذا تريد أن تفعل؟', appIcon: AppIcons.plus),
+        const SizedBox(height: AppSpacing.sm),
+        _ActionBoard(actions: _actions(context)),
+      ],
     );
   }
 }
@@ -375,8 +611,10 @@ class _ActionBoard extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        // ٣٠٠ بكسل أدنى عرضٍ يحتمله سطرا الشرح بلا قطعٍ في كل كلمة.
-        final columns = columnsFor(constraints.maxWidth, minTile: 300, max: 3);
+        // ٢٦٠ أدنى عرضٍ يحتمله سطرا الشرح بلا قطعٍ في كل كلمة.
+        // كان ٣٠٠، فداخل العمود الجانبي (٤٥٪ من اللوح) يُعطي عموداً
+        // واحداً ببطاقاتٍ عريضةٍ فارغة الوسط.
+        final columns = columnsFor(constraints.maxWidth, minTile: 260, max: 3);
 
         return Column(
           children: [
@@ -547,44 +785,6 @@ class _ExpiryAlert extends StatelessWidget {
                 ),
               ),
               AppIcon(AppIcons.chevronForwardRtl, size: 16, color: tk.warning),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// بانر "قيد التجهيز" — شريط صغير يُعرض بدل عدّاد الشبكة عند وجود طلبات تُعالَج.
-class _ProcessingChip extends StatelessWidget {
-  const _ProcessingChip({required this.count, required this.onTap});
-  final int count;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = context.colors;
-    final tk = context.tokens;
-    return Material(
-      color: tk.brandSurface,
-      borderRadius: BorderRadius.circular(AppRadius.full),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.full),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.lg, vertical: AppSpacing.sm),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppIcon(AppIcons.clock, size: 16, color: cs.primary),
-              const SizedBox(width: AppSpacing.xs),
-              Text(
-                'في سلتك $count ${count == 1 ? 'طلب' : 'طلبات'} قيد التجهيز',
-                style: context.text.bodySmall?.copyWith(color: cs.primary),
-              ),
-              const SizedBox(width: AppSpacing.xs),
-              AppIcon(AppIcons.chevronForwardRtl, size: 14, color: tk.hint),
             ],
           ),
         ),

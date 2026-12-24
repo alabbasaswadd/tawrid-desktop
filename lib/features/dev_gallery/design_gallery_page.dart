@@ -197,6 +197,69 @@ class _DesignGalleryPageState extends State<DesignGalleryPage> {
             ],
           ),
 
+          _section(context, 'عدادات بمؤشّر اتّجاه'),
+          Row(
+            children: [
+              Expanded(
+                child: SummaryCounter(
+                  value: '١٢',
+                  label: 'طلبية هذا الأسبوع',
+                  icon: AppIcons.clock,
+                  delta: 25,
+                  deltaTooltip: 'مقارنةً بالأسبوع السابق (٩ طلبيات)',
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: SummaryCounter(
+                  value: '٤',
+                  label: 'طلبية هذا الأسبوع',
+                  icon: AppIcons.clock,
+                  delta: -40,
+                ),
+              ),
+            ],
+          ),
+
+          _section(context, 'مخطّط الأعمدة'),
+          AppCard(
+            child: AppBarChart(
+              bars: [
+                for (var i = 0; i < 14; i++)
+                  ChartBar(
+                    // قيمٌ ثابتةٌ لا عشوائية: المعرضُ يُقارَن بلقطةٍ سابقة.
+                    value: [3, 5, 2, 0, 7, 4, 6, 1, 8, 3, 5, 9, 2, 6][i],
+                    label: '${i + 1}',
+                    emphasized: i == 13,
+                    tooltip: 'اليوم ${i + 1}',
+                  ),
+              ],
+            ),
+          ),
+
+          _section(context, 'شريط المسار'),
+          AppCard(
+            child: AppPipelineBar(
+              segments: [
+                PipelineSegment(
+                  label: 'بانتظار التأكيد',
+                  count: 5,
+                  color: context.tokens.warning,
+                ),
+                PipelineSegment(
+                  label: 'قيد التجهيز',
+                  count: 3,
+                  color: context.colors.primary,
+                ),
+                PipelineSegment(
+                  label: 'مشحونة',
+                  count: 2,
+                  color: context.tokens.gold,
+                ),
+              ],
+            ),
+          ),
+
           _section(context, 'بطاقة العرض — الحالات'),
           for (final status in OfferCardStatus.values) ...[
             OfferCard(
@@ -328,6 +391,388 @@ class _DesignGalleryPageState extends State<DesignGalleryPage> {
               ),
             ),
 
+          // ── مكوّنات سطح المكتب (المرحلة ١) ─────────────────────────
+          _section(context, 'شريط الأوامر — سطح المكتب'),
+          Container(
+            decoration: BoxDecoration(
+              border: Border.all(color: context.colors.outline),
+              borderRadius: BorderRadius.circular(AppRadius.md),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: AppCommandBar(
+              crumbs: [
+                Crumb('الطلبات', onTap: () {}),
+                const Crumb('طلب رقم ١٢٤٨'),
+              ],
+              status: const StatusBadge(
+                label: 'جديد',
+                tone: StatusTone.warning,
+              ),
+              showRefresh: true,
+              onRefresh: () => AppToast.info(context, 'حُدِّثت البيانات'),
+              actions: [
+                AppToolbarButton(
+                  label: 'تصدير',
+                  icon: AppIcons.fileText,
+                  shortcut: 'Ctrl+P',
+                  onPressed: () {},
+                ),
+                AppToolbarButton(
+                  label: 'تأكيد الطلب',
+                  icon: AppIcons.check,
+                  primary: true,
+                  onPressed: () {},
+                ),
+                const AppToolbarButton(
+                  label: 'إلغاء',
+                  icon: AppIcons.x,
+                  danger: true,
+                  tooltip: 'لا يُلغى بعد التأكيد',
+                  onPressed: null,
+                ),
+              ],
+            ),
+          ),
+
+          _section(context, 'مسار التنقّل'),
+          AppBreadcrumb(
+            crumbs: [
+              Crumb('أدويتي', onTap: () {}),
+              Crumb('الكتالوج العام', onTap: () {}),
+              const Crumb('أموكسيسيلين ٥٠٠'),
+            ],
+          ),
+
+          _section(context, 'التوست — نغماته الأربع'),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              AppButton(
+                label: 'نجاح',
+                compact: true,
+                fullWidth: false,
+                onPressed: () => AppToast.success(context, 'حُفظ العرض'),
+              ),
+              AppButton(
+                label: 'خطأ',
+                compact: true,
+                fullWidth: false,
+                variant: AppButtonVariant.danger,
+                onPressed: () =>
+                    AppToast.error(context, 'تعذّر الاتصال بالخادم'),
+              ),
+              AppButton(
+                label: 'تحذير',
+                compact: true,
+                fullWidth: false,
+                variant: AppButtonVariant.outline,
+                onPressed: () =>
+                    AppToast.warning(context, 'ثلاثة أصناف بلا سعر'),
+              ),
+              AppButton(
+                label: 'مع إجراء',
+                compact: true,
+                fullWidth: false,
+                variant: AppButtonVariant.tonal,
+                onPressed: () => AppToast.show(
+                  context,
+                  'حُذف الصنف',
+                  actionLabel: 'تراجع',
+                  onAction: () {},
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.sm),
+            child: Text(
+              'على الهاتف يعود التوست SnackBar — الاصطلاح الصحيح هناك.',
+              style: context.text.labelSmall
+                  ?.copyWith(color: context.tokens.hint),
+            ),
+          ),
+
+          _section(context, 'شريط الحالة'),
+          const AppStatusBar(),
+
+          _section(context, 'الاختصارات'),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              for (final sc in kAppShortcuts)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    KeyCapLabel(sc.keyLabel),
+                    const SizedBox(width: AppSpacing.xs),
+                    Text(sc.label, style: context.text.labelSmall),
+                  ],
+                ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.sm),
+            child: AppButton(
+              label: 'افتح مفتاح الاختصارات (F1)',
+              variant: AppButtonVariant.outline,
+              compact: true,
+              onPressed: () => showAppShortcutsHelp(context),
+            ),
+          ),
+
+          _section(context, 'الأسطح — حوارٌ وقائمةٌ ولوح'),
+          Text(
+            'على الهاتف تعود هذه الثلاثة أوراقاً صاعدة — نداءٌ واحد '
+            'والشكلُ يُختار بحسب المنصّة.',
+            style: context.text.labelSmall
+                ?.copyWith(color: context.tokens.hint),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              AppButton(
+                label: 'حوار تأكيد',
+                compact: true,
+                fullWidth: false,
+                variant: AppButtonVariant.outline,
+                onPressed: () async {
+                  final ok = await AppDialog.confirm(
+                    context,
+                    title: 'إيقاف العرض',
+                    message:
+                        'لن تراه الصيدليات بعد الإيقاف، ولا يمكن التراجع عنه.',
+                    confirmLabel: 'إيقاف',
+                    cancelLabel: 'تراجع',
+                    danger: true,
+                  );
+                  if (context.mounted) {
+                    AppToast.info(context, ok ? 'أُوقف' : 'تُرك كما هو');
+                  }
+                },
+              ),
+              AppButton(
+                label: 'حوار إدخال',
+                compact: true,
+                fullWidth: false,
+                variant: AppButtonVariant.outline,
+                onPressed: () async {
+                  final v = await AppDialog.prompt(
+                    context,
+                    title: 'تعيين كلمة مرور',
+                    message: 'كلمة مرور جديدة للموظّف.',
+                    hint: '٦ أحرف على الأقل',
+                    obscureText: true,
+                    confirmLabel: 'تعيين',
+                    note: 'الجلسة الحالية تبقى صالحة بعد التغيير.',
+                    validate: (x) =>
+                        x.length < 6 ? 'لا تقلّ عن ٦ أحرف' : null,
+                  );
+                  if (context.mounted && v != null) {
+                    AppToast.success(context, 'عُيِّنت كلمة المرور');
+                  }
+                },
+              ),
+              Builder(
+                builder: (btnContext) => AppButton(
+                  label: 'قائمة أوامر',
+                  compact: true,
+                  fullWidth: false,
+                  variant: AppButtonVariant.outline,
+                  onPressed: () => showAppMenu(
+                    btnContext,
+                    title: 'خيارات الطلب',
+                    anchorContext: btnContext,
+                    items: [
+                      AppMenuItem(
+                        label: 'مراسلة الصيدلية',
+                        icon: AppIcons.messageSquare,
+                        shortcut: 'Ctrl+M',
+                        onTap: () => AppToast.info(context, 'فُتحت المحادثة'),
+                      ),
+                      AppMenuItem(
+                        label: 'تصدير PDF',
+                        icon: AppIcons.fileText,
+                        shortcut: 'Ctrl+P',
+                        onTap: () => AppToast.info(context, 'يُصدَّر…'),
+                      ),
+                      const AppMenuItem.separator(),
+                      const AppMenuItem(
+                        label: 'إلغاء الطلبية',
+                        icon: AppIcons.x,
+                        danger: true,
+                        onTap: null,
+                        disabledReason: 'لا يُلغى بعد التأكيد',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              AppButton(
+                label: 'لوح جانبي',
+                compact: true,
+                fullWidth: false,
+                variant: AppButtonVariant.outline,
+                onPressed: () => showAppSidePanel<void>(
+                  context,
+                  title: 'تصفية',
+                  subtitle: 'لا يحجب ما يُصفّيه',
+                  builder: (_) => ListView(
+                    padding: const EdgeInsets.all(AppSpacing.lg),
+                    children: [
+                      for (final c in const [
+                        'الفارابي',
+                        'تاميكو',
+                        'ابن الهيثم',
+                        'أورينت',
+                      ])
+                        Padding(
+                          padding:
+                              const EdgeInsets.only(bottom: AppSpacing.sm),
+                          child: AppCard(child: Text(c)),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          // الزرّ الأيمن على البطاقة — مدخلُ السياق في ويندوز.
+          AppContextMenu(
+            title: 'خيارات الصنف',
+            itemsBuilder: () => [
+              AppMenuItem(
+                label: 'تعديل السعر',
+                icon: AppIcons.pencil,
+                onTap: () => AppToast.info(context, 'تعديل السعر'),
+              ),
+              const AppMenuItem.separator(),
+              AppMenuItem(
+                label: 'إزالة من أدويتي',
+                icon: AppIcons.x,
+                danger: true,
+                onTap: () => AppToast.warning(context, 'أُزيل الصنف'),
+              ),
+            ],
+            child: AppCard(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text('أموكسيسيلين ٥٠٠ ملغ',
+                        style: context.text.titleSmall),
+                  ),
+                  Text('اضغط بالزرّ الأيمن',
+                      style: context.text.labelSmall
+                          ?.copyWith(color: context.tokens.hint)),
+                ],
+              ),
+            ),
+          ),
+
+          _section(context, 'جدول البيانات — فرزٌ وتحديدٌ ولوحة مفاتيح'),
+          Text(
+            'انقر الترويسة لتفرز · نقرةٌ تُحدّد و Ctrl و Shift تُوسّعان · '
+            'نقرتان تفتحان · الزرّ الأيمن قائمة · ↑↓ و Enter و Ctrl+A.',
+            style: context.text.labelSmall
+                ?.copyWith(color: context.tokens.hint),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          SizedBox(
+            height: 260,
+            child: AppDataTable<_GalleryRow>(
+              rows: _galleryRows,
+              rowId: (r) => r.code,
+              onActivate: (r) => AppToast.info(context, 'فُتح ${r.name}'),
+              contextMenuItems: (r) => [
+                AppMenuItem(
+                  label: 'تعديل السعر',
+                  icon: AppIcons.pencil,
+                  onTap: () => AppToast.info(context, 'تعديل ${r.name}'),
+                ),
+                const AppMenuItem.separator(),
+                AppMenuItem(
+                  label: 'إزالة',
+                  icon: AppIcons.x,
+                  danger: true,
+                  onTap: () => AppToast.warning(context, 'أُزيل ${r.name}'),
+                ),
+              ],
+              bulkActionsBuilder: (sel, clear) => AppTableBulkBar(
+                count: sel.length,
+                onClear: clear,
+                actions: [
+                  AppToolbarButton(
+                    label: 'تصدير المحدَّد',
+                    icon: AppIcons.fileText,
+                    onPressed: () =>
+                        AppToast.info(context, 'تصدير ${sel.length}'),
+                  ),
+                ],
+              ),
+              columns: [
+                AppTableColumn<_GalleryRow>(
+                  header: 'الصنف',
+                  flex: 3,
+                  sortBy: (r) => r.name,
+                  cell: (_, r) => Text(r.name),
+                ),
+                AppTableColumn<_GalleryRow>(
+                  header: 'الشركة',
+                  flex: 2,
+                  sortBy: (r) => r.company,
+                  cell: (_, r) => Text(r.company),
+                ),
+                AppTableColumn<_GalleryRow>(
+                  header: 'كود',
+                  width: 90,
+                  sortBy: (r) => r.code,
+                  cell: (ctx, r) => Text(r.code,
+                      style: ctx.text.labelSmall
+                          ?.copyWith(color: ctx.tokens.hint)),
+                ),
+                AppTableColumn<_GalleryRow>(
+                  header: 'السعر',
+                  flex: 1,
+                  numeric: true,
+                  sortBy: (r) => r.price,
+                  cell: (ctx, r) => r.price == null
+                      ? Text('بلا سعر',
+                          style: ctx.text.labelSmall
+                              ?.copyWith(color: ctx.tokens.hint))
+                      : Text('${r.price}'),
+                ),
+              ],
+            ),
+          ),
+
+          _section(context, 'التقسيم رئيسي/تفاصيل'),
+          SizedBox(
+            height: 220,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: context.colors.outline),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                child: AppSplitView(
+                  breakpoint: 0,
+                  master: ColoredBox(
+                    color: context.tokens.surfaceAlt.withValues(alpha: 0.5),
+                    child: Center(
+                      child: Text('القائمة', style: context.text.titleSmall),
+                    ),
+                  ),
+                  detail: const AppSplitPlaceholder(),
+                ),
+              ),
+            ),
+          ),
+
           _section(context, 'الأيقونات'),
           Wrap(
             spacing: AppSpacing.lg,
@@ -364,3 +809,20 @@ class _DesignGalleryPageState extends State<DesignGalleryPage> {
     ],
   );
 }
+
+/// صفٌّ وهميّ لعيّنة الجدول في المعرض.
+class _GalleryRow {
+  const _GalleryRow(this.name, this.company, this.code, this.price);
+  final String name;
+  final String company;
+  final String code;
+  final int? price;
+}
+
+const _galleryRows = [
+  _GalleryRow('أموكسيسيلين ٥٠٠', 'الفارابي', 'SK-1042', 12500),
+  _GalleryRow('باراسيتامول ١غ', 'تاميكو', 'SK-2210', 3200),
+  _GalleryRow('أوميبرازول ٢٠', 'ابن الهيثم', 'SK-0871', null),
+  _GalleryRow('ميتفورمين ٨٥٠', 'أورينت', 'SK-3390', 8100),
+  _GalleryRow('أزيثرومايسين ٥٠٠', 'الفارابي', 'SK-5512', 21000),
+];

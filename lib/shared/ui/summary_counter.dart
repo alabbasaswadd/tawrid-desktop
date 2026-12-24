@@ -12,6 +12,8 @@ class SummaryCounter extends StatelessWidget {
     required this.label,
     required this.icon,
     this.onTap,
+    this.delta,
+    this.deltaTooltip,
     super.key,
   });
 
@@ -19,6 +21,19 @@ class SummaryCounter extends StatelessWidget {
   final String label;
   final AppIcons icon;
   final VoidCallback? onTap;
+
+  /// تغيُّرُ المؤشّر عن المدّة التي قبله، نسبةً مئوية.
+  ///
+  /// موجبٌ يصعد وسالبٌ يهبط، و`null` يعني «لا مقارنةَ هنا» — لا صفراً.
+  /// والفرقُ بينهما معنىً: الصفرُ يقول «لم يتغيّر»، والعدمُ يقول «لا
+  /// سابقةَ نقيس عليها».
+  ///
+  /// رقمٌ وحده لا يقول شيئاً: «١٢ طلبية» جيّدةٌ لمستودعٍ وسيّئةٌ لآخر،
+  /// وإنّما يُعرف حالُه بما كان عليه.
+  final double? delta;
+
+  /// ما يُقال حين يُحام على سهم التغيُّر — المدّةُ المقيسُ عليها.
+  final String? deltaTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -56,8 +71,30 @@ class SummaryCounter extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(value, style: context.priceStyle),
-                    Text(label, style: context.text.bodySmall),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            value,
+                            style: context.priceStyle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (delta != null) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          _Delta(value: delta!, tooltip: deltaTooltip),
+                        ],
+                      ],
+                    ),
+                    Text(
+                      label,
+                      style: context.text.bodySmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ],
                 ),
               ),
@@ -66,5 +103,37 @@ class SummaryCounter extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// سهمُ التغيُّر ونسبتُه.
+class _Delta extends StatelessWidget {
+  const _Delta({required this.value, this.tooltip});
+
+  final double value;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final tk = context.tokens;
+
+    // الصعودُ أخضرُ والهبوطُ أحمر، والثباتُ رماديٌّ بلا سهم: سهمٌ
+    // لتغيُّرٍ مقدارُه صفرٌ يقول حركةً لم تقع.
+    final flat = value.abs() < 0.5;
+    final up = value > 0;
+    final color = flat ? tk.hint : (up ? tk.success : tk.danger);
+
+    final text = flat ? '— ثابت' : '${up ? '▲' : '▼'} ${value.abs().round()}٪';
+
+    final chip = Text(
+      text,
+      style: context.text.labelSmall?.copyWith(
+        color: color,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+
+    if (tooltip == null) return chip;
+    return Tooltip(message: tooltip!, child: chip);
   }
 }

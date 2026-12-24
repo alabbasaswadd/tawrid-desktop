@@ -63,6 +63,12 @@ class _WhMedicinesPageState extends ConsumerState<WhMedicinesPage> {
   /// جلب الصفحة التالية جارٍ — يمنع إطلاق طلبين على نفس الإزاحة.
   bool _loadingMore = false;
 
+  /// أخفقت آخرُ محاولة.
+  ///
+  /// يُغيّر نصَّ المخرج اليدوي: «أعد المحاولة» تقول ما جرى، و«تحميل
+  /// الباقي» تُخفيه فيظنّ صاحبُه أن ما بقي لا شيء.
+  bool _loadMoreFailed = false;
+
   /// شبكةٌ أم قائمة. الشبكة افتراض سطح المكتب: أربعمئة صنفٍ في عمودٍ
   /// واحد تمريرٌ لا ينتهي، وفي شبكةٍ لمحةٌ واحدة.
   bool _grid = true;
@@ -92,6 +98,10 @@ class _WhMedicinesPageState extends ConsumerState<WhMedicinesPage> {
   /// واحدة، فلا يضرّ إطلاقُه مع كل إطار تمرير.
   void _onScroll() {
     if (!_scroll.hasClients) return;
+
+    // بعد إخفاقٍ يُترك القرارُ لصاحبه: لولا ذلك لأعاد التمريرُ
+    // الطلبَ مع كلِّ إطار، فيُغرَق الخادمُ وتتوالى رسائلُ الخطأ.
+    if (_loadMoreFailed) return;
 
     final remaining = _scroll.position.maxScrollExtent - _scroll.position.pixels;
     if (remaining <= _loadMoreThreshold) _loadMore();
@@ -141,7 +151,10 @@ class _WhMedicinesPageState extends ConsumerState<WhMedicinesPage> {
     final loaded = _items;
     if (_loadingMore || loaded == null || loaded.length >= _total) return;
 
-    setState(() => _loadingMore = true);
+    setState(() {
+      _loadingMore = true;
+      _loadMoreFailed = false;
+    });
     try {
       final page = await ref
           .read(warehouseMedicineRepositoryProvider)
@@ -159,10 +172,24 @@ class _WhMedicinesPageState extends ConsumerState<WhMedicinesPage> {
         _total = page.total;
         _loadingMore = false;
       });
+
+      // يُسأل التمريرُ ثانيةً بعد نموّ القائمة.
+      //
+      // مستمعُ التمرير يُنبَّه بتغيّر الإزاحة لا بتغيّر الامتداد. ومن
+      // بلغ القاعَ ثم نمت القائمةُ تحته يبقى واقفاً حيث هو بلا حدثِ
+      // تمريرٍ جديد — فتتوقّف السلسلة ويظهر المخرجُ اليدوي كأنّ
+      // التمريرَ لا يعمل. والسؤالُ هنا يستأنفها ما دام قريباً من
+      // القاع، ويكفّ متى ابتعد.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onScroll();
+      });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loadingMore = false);
-      AppSnackbar.error(context, ApiException.from(e).message);
+      setState(() {
+        _loadingMore = false;
+        _loadMoreFailed = true;
+      });
+      AppToast.error(context, ApiException.from(e).message);
     }
   }
 
@@ -212,26 +239,16 @@ class _WhMedicinesPageState extends ConsumerState<WhMedicinesPage> {
   }
 
   Future<void> _remove(WarehouseMedicine m) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('إزالة من أدويتي'),
-        content: Text(
-            'سيُزال «${m.displayName}» من قائمة أدوية مستودعك. لا يؤثر ذلك '
-            'في العروض المنشورة التي تضمّه.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('تراجع')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: context.colors.error),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('إزالة'),
-          ),
-        ],
-      ),
+    final ok = await AppDialog.confirm(
+      context,
+      title: 'إزالة من أدويتي',
+      message: 'سيُزال «${m.displayName}» من قائمة أدوية مستودعك. لا يؤثر '
+          'ذلك في العروض المنشورة التي تضمّه.',
+      confirmLabel: 'إزالة',
+      cancelLabel: 'تراجع',
+      danger: true,
     );
-    if (ok != true) return;
+    if (!ok) return;
 
     try {
       await ref.read(warehouseMedicineRepositoryProvider).remove(m.id);
@@ -592,101 +609,256 @@ class _WhMedicinesPageState extends ConsumerState<WhMedicinesPage> {
     final gutter = context.pageGutter;
     final hasMore = items.length < _total;
 
-    final footer = Padding(
-      padding: const EdgeInsets.only(top: AppSpacing.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // ── التمرير يُحمِّل، والزرّ احتياط ─────────────────────────
-          // الجلب يبدأ قبل بلوغ النهاية بمسافة شاشة، فالمعتاد ألّا
-          // يُرى هذا الزرّ أصلاً. ويبقى لحالتين: قائمةٌ أقصر من
-          // الشاشة فلا تمرير فيها، وجلبٌ أخفق فتوقّف التمرير عن
-          // المحاولة.
-          if (hasMore) ...[
-            Center(
+    // ── ذيلُ التحميل — لا زرَّ يُضغَط ───────────────────────────────
+    // كان زرّاً بعرض ثلاثمئة وعشرين يقول «عرض ٦٠ صنفاً إضافياً»،
+    // يُضغَط ستّ مرّات لبلوغ أربعمئة صنف. والتمريرُ يجلب أصلاً قبل
+    // بلوغ النهاية بمسافة شاشة، فالزرُّ كان يُرى ويُضغَط بلا داعٍ.
+    //
+    // وما بقي سطرٌ يقول إن الجلب جارٍ. ويبقى معه مخرجٌ يدوي لحالةٍ
+    // واحدة: جلبٌ أخفق فتوقّف التمرير عن المحاولة — وعندها لا يُقال
+    // «عرض المزيد» بل «أعد المحاولة»، فالفرقُ بينهما ما حدث.
+    final footer = hasMore
+        ? Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
+            child: Center(
               child: _loadingMore
-                  ? Padding(
-                      padding: const EdgeInsets.symmetric(
-                          vertical: AppSpacing.md),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                          const SizedBox(width: AppSpacing.sm),
-                          Text('يُحمِّل ${_remaining()} صنفاً…',
-                              style: context.text.bodySmall
-                                  ?.copyWith(color: tk.hint)),
-                        ],
-                      ),
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Text(
+                          'يُحمِّل… (${_remaining()} باقٍ)',
+                          style: context.text.bodySmall
+                              ?.copyWith(color: tk.hint),
+                        ),
+                      ],
                     )
-                  : SizedBox(
-                      width: 320,
-                      child: AppButton(
-                        label: 'عرض ${_remaining()} صنفاً إضافياً',
-                        variant: AppButtonVariant.outline,
-                        appIcon: AppIcons.chevronDown,
-                        onPressed: _loadMore,
+                  : TextButton(
+                      onPressed: _loadMore,
+                      child: Text(
+                        _loadMoreFailed
+                            ? 'تعذّر الجلب — أعد المحاولة'
+                            : 'تحميل الباقي (${_remaining()})',
+                        style: context.text.bodySmall?.copyWith(
+                          color: _loadMoreFailed
+                              ? tk.danger
+                              : context.colors.primary,
+                        ),
                       ),
                     ),
             ),
-            const SizedBox(height: AppSpacing.lg),
-          ],
-          // توضيح ما تعنيه القائمة فعلاً — ليست مخزوناً بكميات وأسعار.
-          Text(
-            'كل صنف في قائمتك يظهر للصيدليات في البحث المقارن. ما لم تحدّد له '
-            'سعراً يُحتسب سعره ٧٤٪ من سعر المستهلك في النشرة الوطنية، '
-            'ويبقى سعرك اليدوي — متى أدخلته — هو المعتمد. الكميات تُحدَّد '
-            'داخل كل عرض بيع.',
-            style: context.text.labelSmall?.copyWith(color: tk.hint),
-          ),
-        ],
-      ),
-    );
+          )
+        : const SizedBox.shrink();
+
+    // وضعان: شبكةُ بطاقاتٍ بصرية، وجدولٌ يُفرَز ويُمسَح بالعين.
+    // المفتاح موجودٌ في شريط الأدوات أصلاً، وهذا ما صار يُبدّله.
+    if (_grid) {
+      return BoardContent(
+        child: LayoutBuilder(
+          builder: (context, box) {
+            // الشبكة تُحسب من العرض المتاح داخل اللوح لا من عرض النافذة:
+            // الشريط الجانبي والهوامش تأكل مئتي بكسل، وحسابُها من النافذة
+            // يُعطي عموداً زائداً فتُضغط البطاقات.
+            final cols =
+                columnsFor(box.maxWidth - gutter * 2, minTile: 340, max: 5);
+
+            return ListView(
+              controller: _scroll,
+              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, AppSpacing.x3l),
+              children: [
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    mainAxisSpacing: AppSpacing.md,
+                    crossAxisSpacing: AppSpacing.md,
+                    // ارتفاعٌ ثابت لا نسبة: محتوى البطاقة معروف (اسمٌ
+                    // وسطران وسعرٌ وإجراءان)، والنسبة تُطيلها كلّما اتّسعت
+                    // الشاشة فتصير مستطيلاتٍ فارغة.
+                    mainAxisExtent: 150,
+                  ),
+                  itemCount: items.length,
+                  itemBuilder: (_, i) => _MedicineCard(
+                    medicine: items[i],
+                    onRemove: () => _remove(items[i]),
+                    onEditPrice: () => _editPrice(items[i]),
+                  ),
+                ),
+                footer,
+              ],
+            );
+          },
+        ),
+      );
+    }
 
     return BoardContent(
-      child: LayoutBuilder(
-        builder: (context, box) {
-          // الشبكة تُحسب من العرض المتاح داخل اللوح لا من عرض النافذة:
-          // الشريط الجانبي والهوامش تأكل مئتي بكسل، وحسابُها من النافذة
-          // يُعطي عموداً زائداً فتُضغط البطاقات.
-          final cols = _grid
-              ? columnsFor(box.maxWidth - gutter * 2, minTile: 340, max: 5)
-              : 1;
-
-          return ListView(
-            controller: _scroll,
-            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, AppSpacing.x3l),
-            children: [
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: cols,
-                  mainAxisSpacing: AppSpacing.md,
-                  crossAxisSpacing: AppSpacing.md,
-                  // ارتفاعٌ ثابت لا نسبة: محتوى البطاقة معروف (اسمٌ
-                  // وسطران وسعرٌ وإجراءان)، والنسبة تُطيلها كلّما اتّسعت
-                  // الشاشة فتصير مستطيلاتٍ فارغة.
-                  mainAxisExtent: _grid ? 150 : 104,
-                ),
-                itemCount: items.length,
-                itemBuilder: (_, i) => _MedicineCard(
-                  medicine: items[i],
-                  dense: !_grid,
-                  onRemove: () => _remove(items[i]),
-                  onEditPrice: () => _editPrice(items[i]),
-                ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(gutter, 0, gutter, AppSpacing.lg),
+        child: AppDataTable<WarehouseMedicine>(
+          rows: items,
+          rowId: (m) => m.id,
+          // خانةُ الصنف سطران: الاسمُ التجاري والمادةُ الفعّالة.
+          rowHeight: 46,
+          scrollController: _scroll,
+          columns: _tableColumns(),
+          onActivate: _editPrice,
+          contextMenuItems: (m) => [
+            AppMenuItem(
+              label: m.price == null ? 'حدّد سعراً' : 'تعديل السعر',
+              icon: AppIcons.pencil,
+              onTap: () => _editPrice(m),
+            ),
+            const AppMenuItem.separator(),
+            AppMenuItem(
+              label: 'إزالة من أدويتي',
+              icon: AppIcons.x,
+              danger: true,
+              onTap: () => _remove(m),
+            ),
+          ],
+          bulkActionsBuilder: (selected, clear) => AppTableBulkBar(
+            count: selected.length,
+            onClear: clear,
+            actions: [
+              AppToolbarButton(
+                label: 'إزالة المحدَّد',
+                icon: AppIcons.x,
+                danger: true,
+                onPressed: () => _removeMany(selected, clear),
               ),
-              footer,
             ],
-          );
-        },
+          ),
+          // تحت عرض الكسر — أو على الهاتف — يعود صفوفاً مضغوطة.
+          cardBuilder: (_, m) => _MedicineCard(
+            medicine: m,
+            dense: true,
+            onRemove: () => _remove(m),
+            onEditPrice: () => _editPrice(m),
+          ),
+          footer: footer,
+        ),
       ),
     );
+  }
+
+  /// أعمدةُ جدول «أدويتي».
+  ///
+  /// الفرزُ على القيمة الخام لا على النصّ المصوغ: السعرُ المصوغ يُرتَّب
+  /// أبجدياً فيأتي الألفُ قبل التسعمئة.
+  List<AppTableColumn<WarehouseMedicine>> _tableColumns() {
+    final tk = context.tokens;
+    return [
+      AppTableColumn<WarehouseMedicine>(
+        header: 'الصنف',
+        flex: 4,
+        sortBy: (m) => m.displayName,
+        cell: (ctx, m) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(m.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
+            if (m.genericName.isNotEmpty)
+              Text(m.genericName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: ctx.text.labelSmall?.copyWith(color: tk.hint)),
+          ],
+        ),
+      ),
+      AppTableColumn<WarehouseMedicine>(
+        header: 'الشركة',
+        flex: 2,
+        sortBy: (m) => m.manufacturerName,
+        cell: (_, m) => Text(m.manufacturerName,
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+      AppTableColumn<WarehouseMedicine>(
+        header: 'الشكل',
+        width: 96,
+        sortBy: (m) => m.dosageForm.label,
+        cell: (_, m) => Text(m.dosageForm.label,
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+      AppTableColumn<WarehouseMedicine>(
+        header: 'كود ساكو',
+        width: 104,
+        sortBy: (m) => m.sakoCode,
+        cell: (ctx, m) => Text(
+          m.sakoCode.isEmpty ? '—' : m.sakoCode,
+          style: ctx.text.labelSmall?.copyWith(color: tk.hint),
+        ),
+      ),
+      AppTableColumn<WarehouseMedicine>(
+        header: 'السعر',
+        flex: 2,
+        numeric: true,
+        sortBy: (m) => m.effectivePrice,
+        cell: (ctx, m) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (m.effectivePrice != null)
+              Text(formatMoneyWith(m.effectivePrice!, m.currency), maxLines: 1)
+            else if (m.needsManualPrice)
+              Text('سعّره بنفسك',
+                  style: ctx.text.labelSmall?.copyWith(color: tk.warning))
+            else
+              Text('لا سعر ولا نشرة',
+                  style: ctx.text.labelSmall?.copyWith(color: tk.hint)),
+            if (m.isDerivedPrice)
+              Text('تقديري',
+                  style: ctx.text.labelSmall?.copyWith(color: tk.hint)),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  /// إزالةُ ما حُدِّد دفعةً — بتأكيدٍ واحدٍ يقول العدد.
+  Future<void> _removeMany(
+    List<WarehouseMedicine> selected,
+    VoidCallback clear,
+  ) async {
+    if (selected.isEmpty) return;
+    final n = selected.length;
+    final ok = await AppDialog.confirm(
+      context,
+      title: 'إزالة من أدويتي',
+      message: n == 1
+          ? 'سيُزال «${selected.first.displayName}» من قائمة أدويتك.'
+          : 'سيُزال $n أصناف من قائمة أدويتك. لا يؤثر ذلك في العروض '
+              'المنشورة التي تضمّها.',
+      confirmLabel: 'إزالة',
+      cancelLabel: 'تراجع',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+
+    final repo = ref.read(warehouseMedicineRepositoryProvider);
+    var failed = 0;
+    for (final m in selected) {
+      try {
+        await repo.remove(m.id);
+      } catch (_) {
+        failed++;
+      }
+    }
+    if (!mounted) return;
+    clear();
+    await _load(silent: true);
+    if (!mounted) return;
+    if (failed == 0) {
+      AppToast.success(context, 'أُزيل $n ${n == 1 ? 'صنف' : 'أصناف'}');
+    } else {
+      AppToast.warning(context, 'تعذّرت إزالة $failed من $n');
+    }
   }
 
   int _remaining() {

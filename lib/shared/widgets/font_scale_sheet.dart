@@ -3,12 +3,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tawrid_app/app/theme/app_spacing.dart';
 import 'package:tawrid_app/app/theme/app_tokens_ext.dart';
 import 'package:tawrid_app/app/theme/font_scale_provider.dart';
+import 'package:tawrid_app/core/platform/platform_caps.dart';
+import 'package:tawrid_app/shared/ui/ui.dart';
 
-// ورقة اختيار حجم الخط — تُعرض من صفحة «حسابي» للجانبين.
+// اختيار حجم الخط — يُعرض من «حسابي» للجانبين.
 // كل خيار يُظهر نصّاً تجريبياً مقيَّساً بمستواه ليرى المستخدم الفرق قبل الاختيار.
 void showFontScaleSheet(BuildContext context, WidgetRef ref) {
-  showModalBottomSheet<void>(
-    context: context,
+  showAppModal<void>(
+    context,
+    // العنوان يحمله إطارُ الحوار على سطح المكتب؛ وعلى الهاتف يبقى سطراً
+    // داخل الورقة لأن الورقة بلا ترويسة.
+    title: 'حجم الخط',
+    size: AppModalSize.narrow,
     builder: (ctx) => Consumer(
       builder: (_, innerRef, _) {
         final current = innerRef.watch(fontScaleProvider);
@@ -19,11 +25,12 @@ void showFontScaleSheet(BuildContext context, WidgetRef ref) {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.page, AppSpacing.xs, AppSpacing.page, AppSpacing.sm),
-                  child: Text('حجم الخط', style: Theme.of(ctx).textTheme.titleMedium),
-                ),
+                if (!kIsDesktopPlatform)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.page, AppSpacing.xs, AppSpacing.page, AppSpacing.sm),
+                    child: Text('حجم الخط', style: Theme.of(ctx).textTheme.titleMedium),
+                  ),
                 for (final level in FontScaleLevel.values)
                   _FontScaleTile(
                     level: level,

@@ -6,7 +6,8 @@ import 'package:tawrid_app/core/network/api_exception.dart';
 import 'package:tawrid_app/models/sales_offer_models.dart';
 import 'package:tawrid_app/shared/utils/relative_time.dart';
 import 'package:tawrid_app/shared/widgets/app_states.dart';
-import 'package:tawrid_app/shared/ui/app_shimmer.dart';
+import 'package:tawrid_app/core/platform/platform_caps.dart';
+import 'package:tawrid_app/shared/ui/ui.dart';
 
 // ورقة تعليقات عامة — تُعاد استخدامها لأي مصدر تعليقات (عرض بيع، طلب تسعير،
 // إعلان) عبر تمرير دالّتَي التحميل والإضافة فقط.
@@ -25,13 +26,11 @@ class CommentsSheet extends StatefulWidget {
     required Future<List<OfferComment>> Function() loadComments,
     required Future<OfferComment> Function(String content) addComment,
   }) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) => CommentsSheet(loadComments: loadComments, addComment: addComment),
+    return showAppSidePanel<void>(
+      context,
+      title: 'التعليقات',
+      builder: (_) =>
+          CommentsSheet(loadComments: loadComments, addComment: addComment),
     );
   }
 
@@ -97,11 +96,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
+    return AdaptiveSheetBody(
       initialChildSize: 0.65,
       minChildSize: 0.4,
       maxChildSize: 0.9,
-      expand: false,
       builder: (context, scrollController) {
         return SafeArea(
           child: Padding(
@@ -109,8 +107,12 @@ class _CommentsSheetState extends State<CommentsSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('التعليقات', style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: AppSpacing.sm),
+                // العنوان يحمله اللوحُ على سطح المكتب.
+                if (!kIsDesktopPlatform) ...[
+                  Text('التعليقات',
+                      style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
                 Expanded(child: _buildList(scrollController)),
                 const Divider(height: 1),
                 const SizedBox(height: AppSpacing.sm),
@@ -140,7 +142,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
     );
   }
 
-  Widget _buildList(ScrollController scrollController) {
+  Widget _buildList(ScrollController? scrollController) {
     if (_loading) {
       return const AppListSkeleton(variant: SkeletonVariant.row, count: 4);
     }

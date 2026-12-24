@@ -11,8 +11,8 @@ import 'package:tawrid_app/models/enums.dart';
 import 'package:tawrid_app/models/sales_offer_models.dart';
 import 'package:tawrid_app/shared/utils/relative_time.dart';
 import 'package:tawrid_app/shared/widgets/app_states.dart';
-import 'package:tawrid_app/shared/ui/app_shimmer.dart';
 import 'package:tawrid_app/shared/widgets/status_chip.dart';
+import 'package:tawrid_app/shared/ui/ui.dart';
 
 double _priceAfter(SalesOfferItem i) => i.unitPrice * (1 - (i.discountPercentage ?? 0) / 100);
 String _fmt(double v) => v.toStringAsFixed(v == v.roundToDouble() ? 0 : 2);
@@ -33,12 +33,12 @@ class SalesOfferDetailSheet extends StatefulWidget {
     required Future<SalesOfferDetail> Function() load,
     void Function(String warehouseId)? onWarehouseTap,
   }) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: context.colors.surface,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (_) => SalesOfferDetailSheet(load: load, onWarehouseTap: onWarehouseTap),
+    return showAppSidePanel(
+      context,
+      title: 'تفاصيل العرض',
+      width: 460,
+      builder: (_) =>
+          SalesOfferDetailSheet(load: load, onWarehouseTap: onWarehouseTap),
     );
   }
 
@@ -98,11 +98,10 @@ class _SalesOfferDetailSheetState extends State<SalesOfferDetailSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
+    return AdaptiveSheetBody(
       initialChildSize: 0.8,
       minChildSize: 0.4,
       maxChildSize: 0.95,
-      expand: false,
       builder: (context, scrollController) {
         if (_loading) {
           return const SafeArea(child: AppDetailSkeleton());

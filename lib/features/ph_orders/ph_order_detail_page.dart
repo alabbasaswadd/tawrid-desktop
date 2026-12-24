@@ -211,10 +211,8 @@ class _PhOrderDetailPageState extends ConsumerState<PhOrderDetailPage> {
   }
 
   void _showExportSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg))),
+    showAppModal<void>(
+      context,
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
@@ -395,12 +393,8 @@ class _PhOrderDetailPageState extends ConsumerState<PhOrderDetailPage> {
         order.status == SupplyOrderStatus.completed && !order.invoiceCreated;
     final cs = context.colors;
 
-    showModalBottomSheet<void>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius:
-            BorderRadius.vertical(top: Radius.circular(AppRadius.lg)),
-      ),
+    showAppModal<void>(
+      context,
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(

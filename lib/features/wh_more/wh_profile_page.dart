@@ -28,12 +28,24 @@ class _WhProfilePageState extends ConsumerState<WhProfilePage> {
   Set<String> _savedSelection = {};
 
   bool _loading = true;
-  bool _editing = false;
   bool _saving = false;
   bool _savingProfile = false;
   ApiException? _error;
 
   final _phone = TextEditingController();
+
+  /// الهاتفُ كما جاء من الخادم — به يُعرف إن تغيّر.
+  String _savedPhone = '';
+
+  /// وضعُ التحرير رحل.
+  ///
+  /// كان زرُّ «تعديل» في الأعلى يفتح حقلاً واحداً — خطوةٌ زائدة على
+  /// سطح المكتب: الحقلُ يُحرَّر مباشرةً، و«حفظ» يستيقظ متى تغيّر شيء
+  /// ويبقى نائماً ما لم يتغيّر. فلا يُحفَظ شيءٌ بالخطأ ولا يُطلَب إذنٌ
+  /// للكتابة.
+  bool get _phoneDirty => _phone.text.trim() != _savedPhone;
+
+  bool get _anyDirty => _phoneDirty || _dirty;
 
   @override
   void initState() {
@@ -69,6 +81,7 @@ class _WhProfilePageState extends ConsumerState<WhProfilePage> {
           ..clear()
           ..addAll(areas);
         _savedSelection = {...areas};
+        _savedPhone = _phone.text.trim();
         _loading = false;
       });
     } catch (e) {
@@ -114,6 +127,16 @@ class _WhProfilePageState extends ConsumerState<WhProfilePage> {
     });
   }
 
+  /// يحفظ ما تغيّر وحده — الهاتفَ أو المناطقَ أو كليهما.
+  ///
+  /// كان زرّان في شريطٍ أسفل الشاشة يظهر أحدُهما ويختفي الآخر بحسب
+  /// الوضع، فيُحفَظ نصفُ التغيير ويُنسى نصفُه.
+  Future<void> _saveAll() async {
+    if (_phoneDirty) await _saveProfile();
+    if (!mounted) return;
+    if (_dirty) await _save();
+  }
+
   Future<void> _saveProfile() async {
     setState(() => _savingProfile = true);
     try {
@@ -123,15 +146,14 @@ class _WhProfilePageState extends ConsumerState<WhProfilePage> {
       );
       if (!mounted) return;
       setState(() {
-        _editing = false;
+        _savedPhone = _phone.text.trim();
         _savingProfile = false;
       });
-      AppSnackbar.success(context, 'تم حفظ البيانات');
-      await _load();
+      AppToast.success(context, 'حُفظت بيانات الحساب');
     } catch (e) {
       if (mounted) {
         setState(() => _savingProfile = false);
-        AppSnackbar.error(context, ApiException.from(e).message);
+        AppToast.error(context, ApiException.from(e).message);
       }
     }
   }
@@ -145,58 +167,51 @@ class _WhProfilePageState extends ConsumerState<WhProfilePage> {
         _savedSelection = {..._selected};
         _saving = false;
       });
-      AppSnackbar.success(context, 'تم حفظ مناطق التغطية');
+      AppToast.success(context, 'حُفظت مناطق التغطية');
     } catch (e) {
       if (mounted) {
         setState(() => _saving = false);
-        AppSnackbar.error(context, ApiException.from(e).message);
+        AppToast.error(context, ApiException.from(e).message);
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    Widget? bottomBar;
-    if (_editing && !_loading) {
-      bottomBar = SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: AppButton(
-            label: 'حفظ البيانات',
-            loading: _savingProfile,
-            onPressed: _savingProfile ? null : _saveProfile,
-          ),
-        ),
-      );
-    } else if (_me != null && _dirty) {
-      bottomBar = SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: AppButton(
-            label: 'حفظ مناطق التغطية (${_selected.length})',
-            icon: Icons.save_outlined,
-            loading: _saving,
-            onPressed: _save,
-          ),
-        ),
-      );
-    }
+    final busy = _saving || _savingProfile;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('الملف الشخصي'),
+      appBar: AppCommandBar(
+        crumbs: [
+          Crumb('حسابي', onTap: () => Navigator.of(context).maybePop()),
+          const Crumb('الملف الشخصي'),
+        ],
+        showRefresh: true,
+        onRefresh: _loading ? null : _load,
+        status: _anyDirty
+            ? const StatusBadge(
+                label: 'تغييراتٌ لم تُحفظ',
+                tone: StatusTone.warning,
+              )
+            : null,
         actions: [
-          if (!_loading && _me != null)
-            TextButton.icon(
-              onPressed: () => setState(() => _editing = !_editing),
-              icon: Icon(_editing ? Icons.close : Icons.edit_outlined, size: 18),
-              label: Text(_editing ? 'إلغاء' : 'تعديل'),
-            ),
+          AppToolbarButton(
+            label: 'حفظ التغييرات',
+            icon: AppIcons.check,
+            shortcut: 'Ctrl+S',
+            primary: true,
+            // نائمٌ ما لم يتغيّر شيء — فلا يُحفَظ بالخطأ، ويقول
+            // تلميحُه لماذا لا يستجيب.
+            onPressed: (_anyDirty && !busy && !_loading) ? _saveAll : null,
+            tooltip: _anyDirty ? null : 'لا تغييرات بعد',
+          ),
         ],
       ),
-      body: _buildBody(),
-      bottomNavigationBar: bottomBar,
+      body: AppScreenIntents(
+        onRefresh: _loading ? null : _load,
+        onSave: (_anyDirty && !busy && !_loading) ? _saveAll : null,
+        child: _buildBody(),
+      ),
     );
   }
 
@@ -205,17 +220,61 @@ class _WhProfilePageState extends ConsumerState<WhProfilePage> {
     if (_error != null) return ErrorState.of(_error!, onRetry: _load);
 
     final me = _me!;
-    final cs = context.colors;
-    return ListView(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      children: [
-        _ProfileHeader(me: me),
-        const SizedBox(height: AppSpacing.lg),
 
-        AppSectionHeader(
-          title: 'البيانات القابلة للتعديل',
+    return BoardContent(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // عمودان حين يتّسع: بيانات الحساب قصيرة، ومناطقُ التغطية
+          // قائمةٌ طويلة بمحافظاتها ومدنها. ووضعُهما تحت بعضٍ على شاشةٍ
+          // عريضة يترك نصفَ العرض فارغاً ويُطيل التمرير بلا داعٍ.
+          final wide = box.maxWidth >= 980;
+          final account = _accountColumn(me);
+          final areas = _areasColumn();
+
+          final content = wide
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(flex: 5, child: account),
+                    const SizedBox(width: AppSpacing.x2l),
+                    // المناطقُ أوسع: هي الأطول والأكثر تفاعلاً.
+                    Expanded(flex: 6, child: areas),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    account,
+                    const SizedBox(height: AppSpacing.xl),
+                    areas,
+                  ],
+                );
+
+          return ListView(
+            padding: EdgeInsets.fromLTRB(context.pageGutter, AppSpacing.md,
+                context.pageGutter, AppSpacing.x3l),
+            children: [
+              _ProfileHeader(me: me),
+              const SizedBox(height: AppSpacing.lg),
+              content,
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// عمودُ بيانات الحساب — ما يُحرَّر وما لا يُحرَّر.
+  Widget _accountColumn(WarehouseMe me) {
+    final cs = context.colors;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const AppSectionHeader(
+          title: 'بيانات الحساب',
           icon: Icons.edit_outlined,
-          subtitle: _editing ? 'عدّل الحقول التي تريد تغييرها' : 'اضغط تعديل في الأعلى للبدء',
+          subtitle: 'الهاتف وحده قابلٌ للتعديل',
         ),
         const SizedBox(height: AppSpacing.sm),
         AppCard(
@@ -224,14 +283,14 @@ class _WhProfilePageState extends ConsumerState<WhProfilePage> {
             label: 'رقم الهاتف',
             hint: '09xxxxxxxx',
             keyboardType: TextInputType.phone,
-            enabled: _editing,
+            // يُحرَّر مباشرةً — لا زرَّ «تعديل» قبله.
+            onChanged: (_) => setState(() {}),
           ),
         ),
-
         const SizedBox(height: AppSpacing.lg),
-        AppSectionHeader(
-          title: 'معلومات الحساب',
-          subtitle: 'لا يمكن تعديلها يدوياً',
+        const AppSectionHeader(
+          title: 'بياناتٌ لا تُعدَّل',
+          subtitle: 'تُضبَط عند التسجيل أو من إدارة المنصّة',
         ),
         const SizedBox(height: AppSpacing.sm),
         AppCard(
@@ -249,17 +308,30 @@ class _WhProfilePageState extends ConsumerState<WhProfilePage> {
             ],
           ),
         ),
+      ],
+    );
+  }
 
-        const SizedBox(height: AppSpacing.lg),
+  /// عمودُ مناطق التغطية.
+  Widget _areasColumn() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         AppSectionHeader(
           title: 'مناطق التغطية',
           icon: Icons.map_outlined,
-          subtitle: 'اختر المحافظات والمدن التي يوصّل إليها مستودعك',
-          trailing: Text('${_selected.length} مدينة', style: context.text.bodySmall),
+          subtitle: 'المحافظات والمدن التي يوصّل إليها مستودعك',
+          trailing: Text(
+            '${_selected.length} مدينة',
+            style: context.text.bodySmall?.copyWith(
+              color: _dirty ? context.tokens.warning : context.tokens.hint,
+            ),
+          ),
         ),
         const SizedBox(height: AppSpacing.sm),
         if (_governorates.isEmpty)
-          const EmptyState(message: 'لا توجد محافظات متاحة حالياً', icon: Icons.map_outlined)
+          const EmptyState(
+              message: 'لا توجد محافظات متاحة حالياً', icon: Icons.map_outlined)
         else
           AppCard(
             padding: EdgeInsets.zero,
@@ -271,14 +343,14 @@ class _WhProfilePageState extends ConsumerState<WhProfilePage> {
                     governorate: _governorates[i],
                     selected: _selected,
                     triState: _governorateState(_governorates[i]),
-                    onToggleGovernorate: () => _toggleGovernorate(_governorates[i]),
+                    onToggleGovernorate: () =>
+                        _toggleGovernorate(_governorates[i]),
                     onToggleCity: _toggleCity,
                   ),
                 ],
               ],
             ),
           ),
-        const SizedBox(height: AppSpacing.xl),
       ],
     );
   }
@@ -422,7 +494,14 @@ class _GovernorateTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = context.colors;
     final selectedCount = governorate.cities.where((c) => selected.contains(c.id)).length;
-    return ExpansionTile(
+    // مادّةٌ شفّافة بين البطاقة والبلاطة.
+    //
+    // `AppCard` سطحٌ مرسوم بـ`DecoratedBox`، و`ExpansionTile` ترسم
+    // خلفيّتَها وأثرَ لمسها على أقرب `Material` فوقها — أي فوق سطح
+    // البطاقة، فتختفي تحته. والمادّةُ الشفّافة تُنزل الرسمَ داخلها.
+    return Material(
+      type: MaterialType.transparency,
+      child: ExpansionTile(
       leading: Checkbox(
         tristate: true,
         value: triState,
@@ -443,6 +522,7 @@ class _GovernorateTile extends StatelessWidget {
                 onChanged: (v) => onToggleCity(c.id, v ?? false),
               ))
           .toList(),
+      ),
     );
   }
 }

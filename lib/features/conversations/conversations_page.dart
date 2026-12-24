@@ -13,6 +13,7 @@ import 'package:tawrid_app/repositories/conversation_repository.dart';
 import 'package:tawrid_app/shared/ui/ui.dart';
 import 'package:tawrid_app/shared/utils/relative_time.dart';
 import 'package:tawrid_app/shared/widgets/app_states.dart';
+import 'package:tawrid_app/features/conversations/conversation_chat_page.dart';
 
 class ConversationsPage extends ConsumerStatefulWidget {
   const ConversationsPage({required this.isWarehouse, super.key});
@@ -26,6 +27,17 @@ class ConversationsPage extends ConsumerStatefulWidget {
 class _ConversationsPageState extends ConsumerState<ConversationsPage> {
   List<Conversation> _conversations = const [];
   bool _loading = true;
+
+  /// المحادثةُ المعروضة في اللوح المجاور — معرّفُها لا نسختُها.
+  String? _openId;
+
+  /// المحادثةُ التي يقرأها الآن — في اللوح المجاور أو مدفوعةً فوق الشاشة.
+  ///
+  /// غيرُ [_openId]: ذاك يقرّر ما يُرسَم في اللوح المجاور وحده، وهذا
+  /// يقرّر هل تُحتسب الرسالةُ الواردة غيرَ مقروءة. وهما يفترقان حين
+  /// تُدفَع المحادثةُ فوق الشاشة في نافذةٍ ضيّقة: لا لوحَ يُرسَم، وهو
+  /// يقرأ مع ذلك.
+  String? _readingId;
   ApiException? _error;
 
   StreamSubscription<IncomingMessage>? _liveSub;
@@ -72,12 +84,23 @@ class _ConversationsPageState extends ConsumerState<ConversationsPage> {
       return;
     }
 
+    // رسالةٌ تصل إلى محادثةٍ مفتوحةٍ أمامه ليست «غير مقروءة».
+    //
+    // كانت تُحتسب: فيبقى الصفُّ يحمل رقماً وصاحبُه يقرأ الرسالةَ وهي
+    // تُكتب أمامه. والعدّادُ العامّ كان يُصيب — شاشةُ المحادثة تُنقصه
+    // بواحدٍ لكلِّ واردة — فيختلف الصفُّ عن مجموعه.
+    //
+    // وأسوأُ منه ما يلي: الرقمُ العالقُ في الصفّ يُنقِص العدّادَ العامّ
+    // مرّةً ثانية حين تُفتَح المحادثةُ ثانيةً، فيهبط العامُّ دون حقيقته
+    // وتختفي شارةُ محادثاتٍ أخرى لم تُقرأ.
+    final reading = event.conversationId == _readingId;
+
     final old = _conversations[index];
     final updated = old.copyWith(
       lastMessageText: event.message.content,
       updatedAt: event.message.createdAt,
       // رسالتي أنا لا تزيد عدّاد غير المقروء عندي.
-      unreadCount: event.message.isFromMe
+      unreadCount: (event.message.isFromMe || reading)
           ? old.unreadCount
           : old.unreadCount + 1,
     );
@@ -133,9 +156,66 @@ class _ConversationsPageState extends ConsumerState<ConversationsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const InnerTopBar(title: 'المحادثات'),
-      body: RefreshIndicator(onRefresh: _load, child: _buildBody()),
+      appBar: AppCommandBar(
+        crumbs: const [Crumb('المحادثات')],
+        showRefresh: true,
+        onRefresh: _loading ? null : _load,
+      ),
+      body: AppScreenIntents(
+        onRefresh: _loading ? null : _load,
+        onDismiss:
+            _openId == null
+                ? null
+                : () => setState(() {
+                      _openId = null;
+                      _readingId = null;
+                    }),
+        child: _buildBody(),
+      ),
     );
+  }
+
+  /// حدّا لوحَي المحادثات — مُعرَّفان مرّةً ليتطابق القرارُ والرسم.
+  static const _minList = 300.0;
+  static const _minChat = 460.0;
+
+  /// يفتح المحادثة: في اللوح المجاور إن كان قائماً، وبالدفع إن لم يكن.
+  void _open(Conversation conv, {required bool split}) {
+    // الصفر فوراً لا بعد العودة: الشاشة تُعلّمها مقروءة في الخادم،
+    // وإبقاء الشارة حتى الرجوع يُقرأ تأخّراً.
+    _clearUnread(conv.id);
+
+    if (split) {
+      setState(() {
+        _openId = conv.id;
+        _readingId = conv.id;
+      });
+      return;
+    }
+
+    // مدفوعةً: لا لوحَ يُرسَم فلا يُضبَط [_openId]، لكنه يقرأ — ويُمسَح
+    // عند عودته فيعود الوارِدُ إليها غيرَ مقروء.
+    setState(() => _readingId = conv.id);
+    unawaited(_pushChat(conv));
+  }
+
+  Future<void> _pushChat(Conversation conv) async {
+    await context.push(
+      widget.isWarehouse
+          ? TRoutes.whConversationDetail(
+              conv.id,
+              conv.otherPartyName,
+              partyId: conv.otherPartyId,
+              partyType: conv.otherPartyType,
+            )
+          : TRoutes.phConversationDetail(
+              conv.id,
+              conv.otherPartyName,
+              partyId: conv.otherPartyId,
+              partyType: conv.otherPartyType,
+            ),
+    );
+    if (mounted) setState(() => _readingId = null);
   }
 
   Widget _buildBody() {
@@ -150,51 +230,74 @@ class _ConversationsPageState extends ConsumerState<ConversationsPage> {
       );
     }
 
-    // المحادثات عمودٌ يُقرأ لا شبكةٌ تُمسح — فتُحدّ بعرضٍ معقول بدل أن
-    // تمتدّ بعرض المكتب كلّه، فيصير الاسم في أقصى اليمين وزمنُه في أقصى
-    // اليسار وبينهما شبرٌ فارغ.
-    return BoardContent(
-      maxWidth: 980,
-      child: ListView.separated(
-      itemCount: _conversations.length,
-      separatorBuilder: (_, _) => const Divider(height: 1, indent: 76),
-      itemBuilder: (_, i) {
-        final conv = _conversations[i];
-        return _ConversationTile(
-          conversation: conv,
-          onTap: () {
-            // الصفر فوراً لا بعد العودة: الشاشة تُعلّمها مقروءة في الخادم،
-            // وإبقاء الشارة حتى الرجوع يُقرأ تأخّراً.
-            _clearUnread(conv.id);
-            context.push(
-              widget.isWarehouse
-                  ? TRoutes.whConversationDetail(
-                      conv.id,
-                      conv.otherPartyName,
-                      partyId: conv.otherPartyId,
-                      partyType: conv.otherPartyType,
-                    )
-                  : TRoutes.phConversationDetail(
-                      conv.id,
-                      conv.otherPartyName,
-                      partyId: conv.otherPartyId,
-                      partyType: conv.otherPartyType,
-                    ),
-            );
-          },
-        );
-      },
+    final open =
+        _conversations.where((c) => c.id == _openId).firstOrNull;
+
+    return LayoutBuilder(builder: (context, box) {
+      // نفسُ السؤال ونفسُ الجواب: ما يُقرّر الرسمَ يُقرّر فعلَ النقر.
+      final split = AppSplitView.splitsAt(
+        box.maxWidth,
+        minMasterWidth: _minList,
+        minDetailWidth: _minChat,
+      );
+
+      final list = ListView.separated(
+        itemCount: _conversations.length,
+        separatorBuilder: (_, _) => const Divider(height: 1, indent: 76),
+        itemBuilder: (_, i) {
+          final conv = _conversations[i];
+          return _ConversationTile(
+            conversation: conv,
+            selected: conv.id == _openId,
+            onTap: () => _open(conv, split: split),
+          );
+        },
+      );
+
+    // تقسيمٌ دائم — اصطلاحُ كل عميل مراسلةٍ مكتبي: القائمةُ تبقى،
+    // والمحادثةُ تُرسَم بجانبها. وكان فتحُ محادثةٍ يُخفي القائمة كلّها،
+    // فالانتقالُ من محادثةٍ إلى أخرى رجوعٌ ثم دخول.
+      return AppSplitView(
+      storageKey: 'conversations',
+      initialMasterFraction: 0.34,
+      minMasterWidth: _minList,
+      minDetailWidth: _minChat,
+      master: list,
+      detail: open == null
+          ? null
+          : ConversationChatPage(
+              // المفتاحُ يُعيد بناء اللوح عند تبديل المحادثة — بدونه
+              // تبقى رسائلُ السابقة معروضةً تحت اسم اللاحقة.
+              key: ValueKey(open.id),
+              conversationId: open.id,
+              title: open.otherPartyName,
+              isWarehouse: widget.isWarehouse,
+              otherPartyId: open.otherPartyId,
+              otherPartyType: open.otherPartyType,
+              embedded: true,
+            ),
+      placeholder: const AppSplitPlaceholder(
+        message: 'اختر محادثةً لقراءتها',
+        icon: AppIcons.messageSquare,
       ),
-    );
+      );
+    });
   }
 }
 
 // ── صف المحادثة ──────────────────────────────────────────────────────────
 class _ConversationTile extends StatelessWidget {
-  const _ConversationTile({required this.conversation, required this.onTap});
+  const _ConversationTile({
+    required this.conversation,
+    required this.onTap,
+    this.selected = false,
+  });
 
   final Conversation conversation;
   final VoidCallback onTap;
+
+  /// المعروضةُ في اللوح المجاور — تُميَّز فيُعرف أيُّ محادثةٍ تُقرأ.
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -209,6 +312,10 @@ class _ConversationTile extends StatelessWidget {
     final hasUnread = conversation.unreadCount > 0;
 
     return ListTile(
+      // المحادثةُ المعروضة تُميَّز بسطحها: بلا ذلك لا يُعرف أيُّ صفٍّ
+      // يقابل ما في اللوح المجاور.
+      selected: selected,
+      selectedTileColor: context.tokens.brandSurface,
       onTap: onTap,
       contentPadding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.page,

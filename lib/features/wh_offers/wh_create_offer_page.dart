@@ -177,12 +177,10 @@ class _WhCreateOfferPageState extends ConsumerState<WhCreateOfferPage> {
   }
 
   Future<void> _addMedicine() async {
-    final picked = await showModalBottomSheet<List<WarehouseMedicine>>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+    final picked = await showAppModal<List<WarehouseMedicine>>(
+      context,
+      title: 'اختيار أصناف',
+      size: AppModalSize.wide,
       builder: (ctx) => _MedicinePickerSheet(
         alreadyPicked: _items.map((d) => d.medicine.id).toSet(),
       ),
@@ -200,12 +198,10 @@ class _WhCreateOfferPageState extends ConsumerState<WhCreateOfferPage> {
   }
 
   Future<void> _pickBonusMedicine() async {
-    final picked = await showModalBottomSheet<List<WarehouseMedicine>>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+    final picked = await showAppModal<List<WarehouseMedicine>>(
+      context,
+      title: 'اختيار صنف البونص',
+      size: AppModalSize.wide,
       builder: (ctx) => const _MedicinePickerSheet(alreadyPicked: {}, single: true),
     );
     if (picked != null && picked.isNotEmpty) {

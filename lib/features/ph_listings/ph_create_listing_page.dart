@@ -53,11 +53,10 @@ class _PhCreateListingPageState extends ConsumerState<PhCreateListingPage> {
   bool _manualEntry = false;
 
   Future<void> _pickFromCatalog() async {
-    final item = await showModalBottomSheet<MedicineCatalogItem>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+    final item = await showAppModal<MedicineCatalogItem>(
+      context,
       builder: (_) => const _CatalogPickerSheet(),
+      transparentSurface: true,
     );
     if (item == null || !mounted) return;
     setState(() {

@@ -142,16 +142,96 @@ class _WhTendersPageState extends ConsumerState<WhTendersPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: InnerTopBar(
-        title: 'طلبات التسعير',
-        trailing: IconButton(
-          icon: const Icon(Icons.refresh, size: 20),
-          tooltip: 'تحديث',
-          onPressed: _loading ? null : _load,
+      appBar: AppCommandBar(
+        crumbs: const [Crumb('طلبات التسعير')],
+        showRefresh: true,
+        onRefresh: _loading ? null : _load,
+      ),
+      body: AppScreenIntents(
+        onRefresh: _loading ? null : _load,
+        child: _buildBody(),
+      ),
+    );
+  }
+
+  /// أعمدةُ لوح طلبات التسعير.
+  List<AppTableColumn<_BoardEntry>> _tableColumns() {
+    final tk = context.tokens;
+    return [
+      AppTableColumn<_BoardEntry>(
+        header: 'الطلب',
+        flex: 4,
+        sortBy: (e) => e.title,
+        cell: (ctx, e) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            if (e.area.isNotEmpty)
+              Text(e.area,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: ctx.text.labelSmall?.copyWith(color: tk.hint)),
+          ],
         ),
       ),
-      body: RefreshIndicator(onRefresh: _load, child: _buildBody()),
-    );
+      AppTableColumn<_BoardEntry>(
+        header: 'الأصناف',
+        width: 96,
+        numeric: true,
+        sortBy: (e) => e.itemCount,
+        cell: (ctx, e) => e.itemCount == 0
+            ? Text('—', style: ctx.text.labelSmall?.copyWith(color: tk.hint))
+            : Text('${e.itemCount}'),
+      ),
+      AppTableColumn<_BoardEntry>(
+        header: 'العروض',
+        width: 78,
+        numeric: true,
+        sortBy: (e) => e.quotationCount,
+        cell: (_, e) => Text('${e.quotationCount}'),
+      ),
+      AppTableColumn<_BoardEntry>(
+        header: 'يُغلق',
+        width: 120,
+        sortBy: (e) => e.expiresAt,
+        cell: (ctx, e) => Text(
+          _day(e.expiresAt),
+          style: ctx.text.labelSmall?.copyWith(
+            color: e.isExpired
+                ? tk.hint
+                : (e.closingSoon ? tk.warning : null),
+          ),
+        ),
+      ),
+      AppTableColumn<_BoardEntry>(
+        header: 'حالتك',
+        width: 118,
+        // المقدَّمُ أولاً صاعداً: ما ردَدتَ عليه يسبق ما لم تردّ عليه.
+        sortBy: (e) => e.hasQuoted ? 0 : 1,
+        cell: (_, e) {
+          if (e.isWinner) {
+            return const StatusBadge(
+                label: 'فاز عرضك', tone: StatusTone.success);
+          }
+          if (e.hasQuoted) {
+            return const StatusBadge(
+                label: 'قدّمت عرضاً', tone: StatusTone.info);
+          }
+          if (e.isExpired) {
+            return const StatusBadge(label: 'مغلق', tone: StatusTone.neutral);
+          }
+          return const StatusBadge(
+              label: 'بانتظار ردّك', tone: StatusTone.warning);
+        },
+      ),
+    ];
+  }
+
+  static String _day(DateTime d) {
+    final l = d.toLocal();
+    return '${l.year}/${l.month.toString().padLeft(2, '0')}/'
+        '${l.day.toString().padLeft(2, '0')}';
   }
 
   Widget _buildBody() {
@@ -165,18 +245,17 @@ class _WhTendersPageState extends ConsumerState<WhTendersPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(
-              AppSpacing.page, AppSpacing.sm, AppSpacing.page, AppSpacing.xs),
-          child: Row(
+          padding: EdgeInsets.fromLTRB(context.pageGutter, AppSpacing.sm,
+              context.pageGutter, AppSpacing.xs),
+          child: Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
             children: [
               for (final t in _BoardTab.values)
-                Padding(
-                  padding: const EdgeInsets.only(left: AppSpacing.sm),
-                  child: AppFilterChip(
-                    label: t.label,
-                    selected: _tab == t,
-                    onTap: () => setState(() => _tab = t),
-                  ),
+                AppFilterChip(
+                  label: t.label,
+                  selected: _tab == t,
+                  onTap: () => setState(() => _tab = t),
                 ),
             ],
           ),
@@ -206,28 +285,44 @@ class _WhTendersPageState extends ConsumerState<WhTendersPage> {
         const SizedBox(height: AppSpacing.sm),
 
         Expanded(
-          child: shown.isEmpty
-              ? ListView(
-                  children: [
-                    const SizedBox(height: AppSpacing.x3l),
-                    EmptyState(
-                      icon: Icons.request_quote_outlined,
-                      message: switch (_tab) {
-                        _BoardTab.all =>
-                          'لا طلبات تسعير منشورة ضمن مناطق تغطيتك حالياً',
-                        _BoardTab.quoted => 'لم تقدّم أي عرض سعر بعد',
-                        _BoardTab.closingSoon => 'لا طلبات تُغلق قريباً',
-                      },
-                    ),
-                  ],
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.page, 0, AppSpacing.page, AppSpacing.x3l),
-                  itemCount: shown.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.md),
-                  itemBuilder: (_, i) => _card(shown[i]),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+                context.pageGutter, 0, context.pageGutter, 0),
+            child: AppDataTable<_BoardEntry>(
+              rows: shown,
+              rowId: (e) => e.requestId,
+              columns: _tableColumns(),
+              // خانةُ الطلب سطران: عنوانُه ومنطقتُه.
+              rowHeight: 46,
+              minTableWidth: 660,
+              onActivate: _openSubmit,
+              contextMenuItems: (e) => [
+                AppMenuItem(
+                  label: e.hasQuoted ? 'مراجعة عرضك' : 'تقديم عرض سعر',
+                  icon: e.hasQuoted ? AppIcons.eye : AppIcons.plus,
+                  onTap: () => _openSubmit(e),
                 ),
+              ],
+              emptyState: ListView(
+                children: [
+                  const SizedBox(height: AppSpacing.x3l),
+                  EmptyState(
+                    icon: Icons.request_quote_outlined,
+                    message: switch (_tab) {
+                      _BoardTab.all =>
+                        'لا طلبات تسعير منشورة ضمن مناطق تغطيتك حالياً',
+                      _BoardTab.quoted => 'لم تقدّم أي عرض سعر بعد',
+                      _BoardTab.closingSoon => 'لا طلبات تُغلق قريباً',
+                    },
+                  ),
+                ],
+              ),
+              cardBuilder: (_, e) => Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                child: _card(e),
+              ),
+            ),
+          ),
         ),
       ],
     );

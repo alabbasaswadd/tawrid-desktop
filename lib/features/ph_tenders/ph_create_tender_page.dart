@@ -84,9 +84,8 @@ class _PhCreateTenderPageState extends ConsumerState<PhCreateTenderPage> {
   }
 
   Future<void> _pickItems() async {
-    final picked = await showModalBottomSheet<List<_DraftItem>>(
-      context: context,
-      isScrollControlled: true,
+    final picked = await showAppModal<List<_DraftItem>>(
+      context,
       builder: (_) => _PickItemsSheet(already: _items),
     );
     if (picked == null) return;

@@ -11,9 +11,29 @@
 // الاختيار:       GovernorateRow · CityRow (منتقي مناطق التغطية)
 // الهيكل:         WelcomeTopBar · InnerTopBar · AppBottomNav ·
 //                 CartButton · CircleIconButton
+// سطح المكتب:     AppCommandBar · AppToolbarButton · AppBreadcrumb ·
+//                 AppStatusBar · AppSideNav · AppShortcuts · AppToast
+// الأسطح:         showAppModal · AppDialog (confirm/prompt) · AppMenu ·
+//                 AppContextMenu · showAppSidePanel ·
+//                 AppFloatingWindow (نافذةٌ عائمة تُسحَب) ·
+//                 AppChatBubbleButton
+// البيانات:       AppDataTable · AppTableColumn · AppTableBulkBar ·
+//                 AppSplitView
 // الحالات:        ui_states (فارغ/خطأ/تحميل) · DotsLoader (انتظار الأزرار)
 // الهياكل:        app_shimmer (AppListSkeleton · AppDetailSkeleton · ShimmerBox)
 export 'app_bottom_nav.dart';
+export 'app_breadcrumb.dart';
+export 'app_chart.dart';
+export 'app_command_bar.dart';
+export 'app_data_table.dart';
+export 'app_dialog.dart';
+export 'app_floating_window.dart';
+export 'app_menu.dart';
+export 'app_side_panel.dart';
+export 'app_split_view.dart';
+export 'app_shortcuts.dart';
+export 'app_status_bar.dart';
+export 'app_toast.dart';
 export 'app_side_nav.dart';
 export 'app_shimmer.dart';
 export 'app_button.dart';

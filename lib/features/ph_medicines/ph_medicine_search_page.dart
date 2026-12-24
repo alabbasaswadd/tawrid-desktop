@@ -144,12 +144,9 @@ class _PhMedicineSearchPageState extends ConsumerState<PhMedicineSearchPage> {
 
   Future<void> _openFilters() async {
     final result =
-        await showModalBottomSheet<
-          ({String? manufacturer, DosageForm? dosageForm})
-        >(
-          context: context,
-          isScrollControlled: true,
-          backgroundColor: Colors.transparent,
+        await showAppModal<({String? manufacturer, DosageForm? dosageForm})>(
+          context,
+          transparentSurface: true,
           builder: (_) => _CatalogFilterSheet(
             manufacturer: _catalogManufacturer,
             dosageForm: _catalogDosageForm,
@@ -168,13 +165,8 @@ class _PhMedicineSearchPageState extends ConsumerState<PhMedicineSearchPage> {
   }
 
   void _showDetails(MedicineCatalogItem item) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: context.colors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+    showAppModal<void>(
+      context,
       builder: (_) => _MedicineDetailSheet(item: item),
     );
   }

@@ -171,10 +171,38 @@ class _WhSubmitTenderOfferPageState
 
   @override
   Widget build(BuildContext context) {
+    final t = _request;
+
     return Scaffold(
-      appBar: const InnerTopBar(title: 'تقديم عرض سعر'),
-      body: _buildBody(),
-      bottomNavigationBar: _request == null ? null : _buildActions(),
+      appBar: AppCommandBar(
+        crumbs: [
+          Crumb('طلبات التسعير',
+              onTap: () => Navigator.of(context).maybePop()),
+          Crumb(t?.title ?? 'تقديم عرض سعر'),
+        ],
+        // الإجراءان صعدا من شريط الأسفل: تسعيرُ عشرين صنفاً تمريرٌ
+        // طويل، وشريطٌ لاصقٌ أسفل الشاشة كان يحجب آخرَ صنفٍ يُسعَّر.
+        actions: t == null
+            ? const []
+            : [
+                AppToolbarButton(
+                  label: 'حفظ مسودة',
+                  icon: AppIcons.fileText,
+                  shortcut: 'Ctrl+S',
+                  onPressed: _saving ? null : () => _submit(asDraft: true),
+                ),
+                AppToolbarButton(
+                  label: 'إرسال عرض السعر',
+                  icon: AppIcons.check,
+                  primary: true,
+                  onPressed: _saving ? null : () => _submit(asDraft: false),
+                ),
+              ],
+      ),
+      body: AppScreenIntents(
+        onSave: (_saving || t == null) ? null : () => _submit(asDraft: true),
+        child: _buildBody(),
+      ),
     );
   }
 
@@ -290,44 +318,6 @@ class _WhSubmitTenderOfferPageState
     );
   }
 
-  Widget _buildActions() {
-    final cs = context.colors;
-    final tk = context.tokens;
-
-    return SafeArea(
-      top: false,
-      child: Container(
-        decoration: BoxDecoration(
-          color: cs.surface,
-          border: Border(top: BorderSide(color: cs.outline)),
-          boxShadow: tk.navShadow,
-        ),
-        padding: const EdgeInsets.fromLTRB(
-            AppSpacing.page, AppSpacing.md, AppSpacing.page, AppSpacing.md),
-        child: Row(
-          children: [
-            Expanded(
-              flex: 3,
-              child: AppButton(
-                label: 'إرسال عرض السعر',
-                loading: _saving,
-                onPressed: _saving ? null : () => _submit(asDraft: false),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.md),
-            Expanded(
-              flex: 2,
-              child: AppButton(
-                label: 'حفظ مسودة',
-                variant: AppButtonVariant.outline,
-                onPressed: _saving ? null : () => _submit(asDraft: true),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 // بطاقة تسعير صنف (Figma): الاسم والمطلوب، ثم الحقول الثلاثة في صفّ،
